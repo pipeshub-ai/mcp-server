@@ -90,10 +90,30 @@ const text = (res: unknown): string =>
 
 test("clients and the backend are told this package's version", async () => {
   const { client } = await connect();
-  expect(client.getServerVersion()).toEqual({ name: "pipeshub-mcp", version: pkg.version });
+  expect(client.getServerVersion()).toMatchObject({ name: "pipeshub-mcp", version: pkg.version });
   // PipesHub counts MCP calls by the version in this position (pipeshub-ai, request-client.utils.ts).
   expect(SDK_METADATA.userAgent).toMatch(/^speakeasy-sdk\/mcp-\S+ \S+ \S+ \S+ \S+$/);
   expect(SDK_METADATA.userAgent.split(" ")[1]).toBe(pkg.version);
+});
+
+describe("createMCPServer server info", () => {
+  test("initialize names PipesHub and carries the logo as PNG and SVG data URIs", async () => {
+    const { client } = await connect();
+    const info = client.getServerVersion();
+    expect(info?.title).toBe("PipesHub");
+    expect(info?.icons?.map((i) => i.mimeType)).toEqual(["image/png", "image/svg+xml"]);
+    for (const icon of info?.icons ?? []) {
+      expect(icon.src.startsWith(`data:${icon.mimeType};base64,`)).toBe(true);
+      expect(Array.isArray(icon.sizes)).toBe(true);
+    }
+    expect(info?.websiteUrl).toBe("https://www.pipeshub.com");
+  });
+
+  test("a host can send its own logo links instead", async () => {
+    const icons = [{ src: "https://pipeshub.example.com/logo/pipeshub-icon-512.png", mimeType: "image/png", sizes: ["512x512"] }];
+    const { client } = await connect({ icons });
+    expect(client.getServerVersion()?.icons).toEqual(icons);
+  });
 });
 
 describe("createMCPServer tool registration", () => {

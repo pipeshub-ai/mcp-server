@@ -5,10 +5,12 @@ import {
   InitializeRequest,
   InitializeRequestSchema,
   InitializeResult,
+  type Icon,
 } from "@modelcontextprotocol/sdk/types.js";
 
 import { withoutChatMentions } from "./chat-mentions.js";
 import { chatEnabledFromEnv } from "./chat-setting.js";
+import { PIPESHUB_ICONS } from "./icons.js";
 import { pipeshubInstructions, SHOW_CITATIONS_STEP } from "./instructions.js";
 import { PipeshubCore } from "../core.js";
 import { bindNewRequestId } from "../hooks/request-context.js";
@@ -116,6 +118,14 @@ export function createMCPServer(deps: {
   serverIdx?: SDKOptions["serverIdx"] | undefined;
   instance_url?: SDKOptions["instance_url"] | undefined;
   /**
+   * The logo sent in `initialize` (`serverInfo.icons`). Defaults to the
+   * PipesHub logo as data URIs, which need no network. A host that serves
+   * this server at a public address should pass https URLs of PNG files it
+   * serves: some clients (ChatGPT among them) show only an icon they can load
+   * from a link.
+   */
+  icons?: Icon[] | undefined;
+  /**
    * Mount `pipeshub_chat` and `pipeshub_agents`. Defaults to the
    * `PIPESHUB_MCP_CHAT` environment variable, which defaults to on.
    */
@@ -169,7 +179,10 @@ export function createMCPServer(deps: {
   const server = new McpServer(
     {
       name: "pipeshub-mcp",
+      title: "PipesHub",
       version: VERSION,
+      websiteUrl: "https://www.pipeshub.com",
+      icons: deps.icons ?? PIPESHUB_ICONS,
     },
     {
       instructions: pipeshubInstructions({ chat, actions }),
