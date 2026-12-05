@@ -55,7 +55,7 @@ USAGE
   pipeshub <command> [options]
 
 COMMANDS
-  init [--client <name>]      no account yet: create a trial workspace (3 days)
+  init [--client <name>]      no account yet: create a trial workspace (until the expiresAt it prints)
                               and sign this CLI in to it
   login [--url <origin>]      sign in from the browser (default PipesHub Cloud)
   logout                      sign out and forget the stored sign-in
