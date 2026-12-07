@@ -129,6 +129,72 @@ describe("a stream that ends badly", () => {
   });
 });
 
+describe("a run that PipesHub marks Failed", () => {
+  // This is how a broken agent arrives: the stream ends properly, but the
+  // conversation says `Failed` and has no answer. Handed over as an ordinary
+  // result, a client model sees `answer: null` and no reason, and retries blind.
+  const failed = (extra: Record<string, unknown>) => ({
+    _id: "c-9",
+    title: "List the sub-tasks of PP-652",
+    status: "Failed",
+    messages: [{ messageType: "user_query", content: "List the sub-tasks of PP-652" }],
+    ...extra,
+  });
+
+  test("is a tool error that carries the reason", async () => {
+    const out = await ask(streaming([
+      ["RUN_STARTED", { threadId: "t-1" }],
+      ["RUN_FINISHED", { result: { conversation: failed({ failReason: "Model gpt-x is not configured" }) } }],
+    ]), { agentId: "a-1" });
+
+    expect(out.isError).toBe(true);
+    expect(jsonOf(out)).toMatchObject({
+      conversationId: "c-9",
+      status: "Failed",
+      failReason: "Model gpt-x is not configured",
+    });
+    expect(jsonOf(out).error).toContain("Model gpt-x is not configured");
+  });
+
+  test("does not ask the client to cite passages it does not have", async () => {
+    const out = await ask(streaming([
+      ["RUN_FINISHED", { result: { conversation: failed({ failReason: "boom" }) } }],
+    ]));
+
+    expect(textOf(out)).not.toContain("pipeshub_show_citations");
+  });
+
+  test("falls back to the newest conversation error when there is no failReason", async () => {
+    const out = await ask(streaming([
+      ["RUN_FINISHED", { result: { conversation: failed({
+        conversationErrors: [{ message: "older" }, { message: "Jira toolset has no credentials" }],
+      }) } }],
+    ]));
+
+    expect(out.isError).toBe(true);
+    expect(jsonOf(out).failReason).toBe("Jira toolset has no credentials");
+  });
+
+  test("says that no reason came when the server sent none", async () => {
+    const out = await ask(streaming([
+      ["RUN_FINISHED", { result: { conversation: failed({}) } }],
+    ]));
+
+    expect(out.isError).toBe(true);
+    expect(jsonOf(out)).toMatchObject({ failReason: null });
+    expect(jsonOf(out).error).toContain("gave no reason");
+  });
+
+  test("a completed run is not touched", async () => {
+    const out = await ask(streaming([
+      ["RUN_FINISHED", { result: { conversation: CONVERSATION, recordsUsed: 1 } }],
+    ]));
+
+    expect(out.isError).toBeUndefined();
+    expect(jsonOf(out).next).toContain("pipeshub_show_citations");
+  });
+});
+
 describe("a request the server rejects", () => {
   test("is reported with its status, not drained as an empty stream", async () => {
     // The streaming calls are configured to treat any HTTP status as success,
