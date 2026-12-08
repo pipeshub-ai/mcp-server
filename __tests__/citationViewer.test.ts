@@ -373,6 +373,15 @@ describe("pipeshub_show_citations", () => {
     expect(schema.safeParse({ citations: [{ cite: `${RID}.1...`, quote: "q" }] }).success).toBe(true);
   });
 
+  // Seen on ChatGPT: a 560-character quote refused the whole call, so no card showed.
+  test("a long quote is accepted and cut to 500 characters", async () => {
+    const quote = "x".repeat(560);
+    expect(z.object(tool$pipeshubShowCitations.args).safeParse({ citations: [{ cite: `${RID}.1...`, quote }] }).success)
+      .toBe(true);
+    const out = await tool$pipeshubShowCitations.tool(client([]), { citations: [{ cite: `${RID}.1...`, quote }] }, ctx());
+    expect((out._meta as any)["pipeshub/citations"].citations[0].text).toBe("x".repeat(500));
+  });
+
   test("an app's record carries its connector and no made-up extension", async () => {
     const page = "<record>\nRecord ID: R\nName: BBS015 SAAS: Bug Bash Session\nConnector: CONFLUENCE\n"
       + "Type: WEBPAGE\nMIME Type: text/html\n\nbody";

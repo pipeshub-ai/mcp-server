@@ -200,7 +200,7 @@ Show the user the sources of an answer. The agent calls it once, last, after wri
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `citations` | `{ cite, quote }[]` (1–30) | yes | `cite` copied from a search passage or a chat citation; `quote` (1–500 characters, required), the passage text the answer relied on: the card shows it. |
+| `citations` | `{ cite, quote }[]` (1–30) | yes | `cite` copied from a search passage or a chat citation; `quote` (required, not empty), the passage text the answer relied on: the card shows its first 500 characters. |
 
 **Cite codes.** Every `pipeshub_search` passage and `pipeshub_chat` citation carries a `cite`: where the passage is, in one string, about 60 characters: `<recordId>.<page>.<block>.<sheet>.<x0>_<y0>_<x1>_<y1>`, any field after the record id possibly empty, the box in thousandths of the page. The code carries the location itself, so the server keeps nothing between calls. A code an agent copied with a slip (a dot added or dropped, backticks around it, the record id alone) still names its record, and stands for the whole record once that record is read; a thread message's code whose closing `n` became a number (`R..1...1`) still names message 1. A citation that is not a code, or whose loosely read code names a record PipesHub cannot read, is left out and named in the result, and the rest are shown, numbered as listed; an exact code still shows when its record cannot be read, as "Source". Only a call with no usable citation at all is an error.
 

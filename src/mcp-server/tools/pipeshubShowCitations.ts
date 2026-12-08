@@ -10,6 +10,9 @@ import {
 import { ToolDefinition } from "../tools.js";
 import { errorResult, readJson } from "./_helpers.js";
 
+/** The most of a quote the card shows: a longer one is cut, not refused. */
+const MAX_QUOTE = 500;
+
 const args = {
   citations: z.array(z.object({
     // Room for what agents send by mistake (a link, a padded code): such a
@@ -18,8 +21,9 @@ const args = {
       "The passage's `cite`, copied exactly from the result that gave it.",
     ),
     // Required: ChatGPT drops an optional quote, and the card is then blank.
-    quote: z.string().min(1).max(500).describe(
-      "The passage text the answer relied on, as the result gave it.",
+    // No max: a long quote would refuse the whole call; the tool cuts it instead.
+    quote: z.string().min(1).describe(
+      "The passage text the answer relied on, as the result gave it (up to 500 characters).",
     ),
   })).min(1).max(30).describe(
     "The passages the answer relied on, in the order it numbers them: [1], [2], ….",
@@ -105,7 +109,7 @@ It shows no answer: write the full answer after it.`,
       // A loosely read cite names only a record id, which may be made up:
       // it stays only when that record could be read.
       if (d && (d.exact || infos.get(d.location.recordId)?.recordName !== undefined)) {
-        kept.push({ location: d.location, quote: args.citations[i]!.quote ?? "" });
+        kept.push({ location: d.location, quote: (args.citations[i]!.quote ?? "").slice(0, MAX_QUOTE) });
       } else {
         skipped.push(i + 1);
       }
