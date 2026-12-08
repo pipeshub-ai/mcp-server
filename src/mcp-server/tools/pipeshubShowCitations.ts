@@ -17,7 +17,8 @@ const args = {
     cite: z.string().min(1).max(300).describe(
       "The passage's `cite`, copied exactly from the result that gave it.",
     ),
-    quote: z.string().max(500).optional().describe(
+    // Required: ChatGPT drops an optional quote, and the card is then blank.
+    quote: z.string().min(1).max(500).describe(
       "The passage text the answer relied on, as the result gave it.",
     ),
   })).min(1).max(30).describe(

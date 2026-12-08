@@ -5,6 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js";
 import { PipeshubCore } from "../src/core.js";
 import { HTTPClient } from "../src/lib/http.js";
+import * as z from "zod";
 import { decodeCite, decodeCiteLoosely, encodeCite, SHOW_CITATIONS_HINT, threadCiteLine, withoutCitations } from "../src/mcp-server/cite.js";
 import { CITATION_VIEWER_URI, clearAppsMemory } from "../src/mcp-server/citation-viewer.js";
 import { createConsoleLogger } from "../src/mcp-server/console-logger.js";
@@ -135,7 +136,7 @@ describe("a client without MCP Apps views", () => {
     expect(client.getInstructions()).not.toContain("pipeshub_show_citations");
     const call = await client.callTool({
       name: "pipeshub_show_citations",
-      arguments: { citations: [{ cite: `${RID}....` }] },
+      arguments: { citations: [{ cite: `${RID}....`, quote: "q" }] },
     });
     expect(call.isError).toBe(true);
   });
@@ -362,6 +363,14 @@ describe("pipeshub_show_citations", () => {
     });
     expect(data[0].boundingBox).toHaveLength(4);
     expect(data[1]).toMatchObject({ number: 2, pageNum: [4], blockNum: [15], text: "" });
+  });
+
+  // Seen on ChatGPT: with `quote` optional it sent only cites, and every card was blank.
+  test("a citation without a quote is refused by the schema", () => {
+    const schema = z.object(tool$pipeshubShowCitations.args);
+    expect(schema.safeParse({ citations: [{ cite: `${RID}.1...` }] }).success).toBe(false);
+    expect(schema.safeParse({ citations: [{ cite: `${RID}.1...`, quote: "" }] }).success).toBe(false);
+    expect(schema.safeParse({ citations: [{ cite: `${RID}.1...`, quote: "q" }] }).success).toBe(true);
   });
 
   test("an app's record carries its connector and no made-up extension", async () => {
