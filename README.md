@@ -742,7 +742,7 @@ npx @pipeshub-ai/mcp --help
 
 ### Local HTTP server
 
-`serve` (and `start --transport sse`) listens on `127.0.0.1` only. Pass `--host 0.0.0.0` to accept connections from other machines. A browser request is answered only when its `Origin` is `localhost`, `127.0.0.1` or `[::1]`; any other origin gets 403. Clients that send no `Origin` (CLIs, desktop apps) are unaffected.
+`serve` (and `start --transport sse`) listens on `127.0.0.1` only. Pass `--host 0.0.0.0` to accept connections from other machines. Bound like that, the server never uses `--bearer-auth`, `--client-id` or `--client-secret` on a caller's behalf: each request must send its own `bearerAuth` header (or a `clientID` and `clientSecret` pair), or it gets 401. A browser request is answered only when its `Origin` is `localhost`, `127.0.0.1` or `[::1]`; any other origin gets 403. Clients that send no `Origin` (CLIs, desktop apps) are unaffected.
 
 ### Retries and Timeouts
 

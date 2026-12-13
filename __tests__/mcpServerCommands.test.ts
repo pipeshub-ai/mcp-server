@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { serveCommand } from "../src/mcp-server/cli/serve/command.js";
 import { startCommand } from "../src/mcp-server/cli/start/command.js";
+import { isLoopbackHost } from "../src/mcp-server/cli/loopback.js";
 
 // `npx @pipeshub-ai/mcp start` is what README, server.json and the Claude
 // Desktop manifest all tell people to run, and `serve` is the HTTP variant.
@@ -255,6 +256,41 @@ describe("serve", () => {
     }
   });
 
+  test("bound beyond loopback, a request with no credentials of its own gets 401 and the operator's are never used", async () => {
+    const s = await launch(serveCommand, [
+      "--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER, "--host", "0.0.0.0",
+    ]);
+    apiCalls.length = 0;
+    for (const headers of [{}, { bearerAuth: "" }, { clientID: "id" }]) {
+      const res = await fetch(`http://127.0.0.1:${s.port}/mcp`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(res.status).toBe(401);
+    }
+    expect(apiCalls).toEqual([]);
+
+    const c = await httpClient(s.port, { bearerAuth: OTHER_BEARER });
+    await whoami(c);
+    expect(apiCalls).toEqual([{ path: `/api/v1/users/${USER_ID}`, authorization: `Bearer ${OTHER_BEARER}` }]);
+    await c.close();
+  });
+
+  test("only localhost, 127.0.0.0/8 and ::1 count as a loopback bind", () => {
+    for (const h of ["127.0.0.1", "127.1.2.3", "localhost", "LOCALHOST", "::1", "[::1]"]) expect(isLoopbackHost(h)).toBe(true);
+    for (const h of ["0.0.0.0", "::", "192.168.1.5", "127.0.0.1.example.com", "localhost.example.com", ""]) expect(isLoopbackHost(h)).toBe(false);
+  });
+
+  test("on loopback, a CLI with no Origin and no credentials still gets the operator's bearer", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER]);
+    const c = await httpClient(s.port);
+    apiCalls.length = 0;
+    await whoami(c);
+    expect(apiCalls[0]?.authorization).toBe(`Bearer ${BEARER}`);
+    await c.close();
+  });
+
   test("listens on loopback by default", async () => {
     const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`]);
     expect(s.host).toBe("127.0.0.1");
@@ -306,6 +342,23 @@ describe("start --transport sse", () => {
 
     await c.close();
     expect(await s.terminate()).toBe(0);
+  });
+
+  test("bound beyond loopback, opening a session with no credentials of its own gets 401", async () => {
+    const s = await launch(startCommand, [
+      "--transport", "sse", "--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER, "--host", "0.0.0.0",
+    ]);
+    const res = await fetch(`http://127.0.0.1:${s.port}/sse`, { headers: { accept: "text/event-stream" } });
+    expect(res.status).toBe(401);
+
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new SSEClientTransport(new URL(`http://127.0.0.1:${s.port}/sse`), {
+      requestInit: { headers: { bearerauth: OTHER_BEARER } },
+    }));
+    apiCalls.length = 0;
+    await whoami(c);
+    expect(apiCalls).toEqual([{ path: `/api/v1/users/${USER_ID}`, authorization: `Bearer ${OTHER_BEARER}` }]);
+    await c.close();
   });
 
   test("a message for a session that does not exist is a 404", async () => {
