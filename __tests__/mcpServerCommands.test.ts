@@ -60,9 +60,9 @@ beforeAll(async () => {
     fetch(req) {
       const path = new URL(req.url).pathname;
       apiCalls.push({ path, authorization: req.headers.get("authorization") });
-      // The token endpoint a stored `pipeshub login` refreshes against.
+      // The token endpoint a stored `pipeshub login` refreshes against, and a client pair exchanges at.
       if (path === "/api/v1/oauth2/token") {
-        return Response.json({ access_token: REFRESHED, refresh_token: "refresh-2", expires_in: 3600 });
+        return Response.json({ access_token: REFRESHED, token_type: "Bearer", refresh_token: "refresh-2", expires_in: 3600 });
       }
       return Response.json({ _id: USER_ID });
     },
@@ -275,6 +275,30 @@ describe("serve", () => {
     await whoami(c);
     expect(apiCalls).toEqual([{ path: `/api/v1/users/${USER_ID}`, authorization: `Bearer ${OTHER_BEARER}` }]);
     await c.close();
+  });
+
+  test("bound beyond loopback, a caller's own client pair gets a token from the default token URL", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`, "--host", "0.0.0.0"]);
+    const c = await httpClient(s.port, { clientID: "caller-id", clientSecret: "caller-secret" });
+    apiCalls.length = 0;
+
+    const r = await c.callTool({ name: "pipeshub_directory", arguments: { action: "list_users" } });
+
+    expect(r.isError).toBeFalsy();
+    expect(apiCalls.map((a) => a.path)).toContain("/api/v1/oauth2/token");
+    expect(apiCalls.at(-1)?.authorization).toBe(`Bearer ${REFRESHED}`);
+    await c.close();
+  });
+
+  test("the landing page's install snippets use the header names the server reads", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`]);
+    const html = await (await fetch(`http://127.0.0.1:${s.port}/`)).text();
+    for (const name of ["bearerAuth", "clientID", "clientSecret", "tokenURL"]) expect(html).toContain(name);
+    // `--bearer-auth` and friends are still the command-line flags; only the header spellings were wrong.
+    for (const name of ["bearer-auth", "client-id", "client-secret", "token-url"]) {
+      expect(html).not.toContain(`${name}:`);
+      expect(html).not.toContain(`&quot;${name}&quot;`);
+    }
   });
 
   test("only localhost, 127.0.0.0/8 and ::1 count as a loopback bind", () => {
