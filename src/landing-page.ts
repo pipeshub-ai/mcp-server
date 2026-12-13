@@ -48,13 +48,13 @@ export function landingPageHTML(origin: string): string {
       "--header",
       "instance-url:${INSTANCE_URL}",
       "--header",
-      "bearer-auth:${BEARER_AUTH}",
+      "bearerAuth:${BEARER_AUTH}",
       "--header",
-      "client-id:${CLIENT_ID}",
+      "clientID:${CLIENT_ID}",
       "--header",
-      "client-secret:${CLIENT_SECRET}",
+      "clientSecret:${CLIENT_SECRET}",
       "--header",
-      "token-url:${TOKEN_URL}",
+      "tokenURL:${TOKEN_URL}",
     ],
     "env": {
       "SERVER_INDEX": "YOUR_VALUE_HERE",
@@ -67,7 +67,7 @@ export function landingPageHTML(origin: string): string {
   };
   const codexConfig = `[mcp_servers.SDK]
 url = "${o}/sse"
-http_headers = { "server-index" = "YOUR_SERVER_INDEX", "instance-url" = "YOUR_INSTANCE_URL", "bearer-auth" = "YOUR_BEARER_AUTH", "client-id" = "YOUR_CLIENT_ID", "client-secret" = "YOUR_CLIENT_SECRET", "token-url" = "YOUR_TOKEN_URL" }`;
+http_headers = { "server-index" = "YOUR_SERVER_INDEX", "instance-url" = "YOUR_INSTANCE_URL", "bearerAuth" = "YOUR_BEARER_AUTH", "clientID" = "YOUR_CLIENT_ID", "clientSecret" = "YOUR_CLIENT_SECRET", "tokenURL" = "YOUR_TOKEN_URL" }`;
 
   return `
 <!DOCTYPE html>

@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { serveCommand } from "../src/mcp-server/cli/serve/command.js";
 import { startCommand } from "../src/mcp-server/cli/start/command.js";
+import { isLoopbackHost } from "../src/mcp-server/cli/loopback.js";
 
 // `npx @pipeshub-ai/mcp start` is what README, server.json and the Claude
 // Desktop manifest all tell people to run, and `serve` is the HTTP variant.
@@ -59,9 +60,9 @@ beforeAll(async () => {
     fetch(req) {
       const path = new URL(req.url).pathname;
       apiCalls.push({ path, authorization: req.headers.get("authorization") });
-      // The token endpoint a stored `pipeshub login` refreshes against.
+      // The token endpoint a stored `pipeshub login` refreshes against, and a client pair exchanges at.
       if (path === "/api/v1/oauth2/token") {
-        return Response.json({ access_token: REFRESHED, refresh_token: "refresh-2", expires_in: 3600 });
+        return Response.json({ access_token: REFRESHED, token_type: "Bearer", refresh_token: "refresh-2", expires_in: 3600 });
       }
       return Response.json({ _id: USER_ID });
     },
@@ -255,6 +256,65 @@ describe("serve", () => {
     }
   });
 
+  test("bound beyond loopback, a request with no credentials of its own gets 401 and the operator's are never used", async () => {
+    const s = await launch(serveCommand, [
+      "--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER, "--host", "0.0.0.0",
+    ]);
+    apiCalls.length = 0;
+    for (const headers of [{}, { bearerAuth: "" }, { clientID: "id" }]) {
+      const res = await fetch(`http://127.0.0.1:${s.port}/mcp`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json", accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(res.status).toBe(401);
+    }
+    expect(apiCalls).toEqual([]);
+
+    const c = await httpClient(s.port, { bearerAuth: OTHER_BEARER });
+    await whoami(c);
+    expect(apiCalls).toEqual([{ path: `/api/v1/users/${USER_ID}`, authorization: `Bearer ${OTHER_BEARER}` }]);
+    await c.close();
+  });
+
+  test("bound beyond loopback, a caller's own client pair gets a token from the default token URL", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`, "--host", "0.0.0.0"]);
+    const c = await httpClient(s.port, { clientID: "caller-id", clientSecret: "caller-secret" });
+    apiCalls.length = 0;
+
+    const r = await c.callTool({ name: "pipeshub_directory", arguments: { action: "list_users" } });
+
+    expect(r.isError).toBeFalsy();
+    expect(apiCalls.map((a) => a.path)).toContain("/api/v1/oauth2/token");
+    expect(apiCalls.at(-1)?.authorization).toBe(`Bearer ${REFRESHED}`);
+    await c.close();
+  });
+
+  test("the landing page's install snippets use the header names the server reads", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`]);
+    const html = await (await fetch(`http://127.0.0.1:${s.port}/`)).text();
+    for (const name of ["bearerAuth", "clientID", "clientSecret", "tokenURL"]) expect(html).toContain(name);
+    // `--bearer-auth` and friends are still the command-line flags; only the header spellings were wrong.
+    for (const name of ["bearer-auth", "client-id", "client-secret", "token-url"]) {
+      expect(html).not.toContain(`${name}:`);
+      expect(html).not.toContain(`&quot;${name}&quot;`);
+    }
+  });
+
+  test("only localhost, 127.0.0.0/8 and ::1 count as a loopback bind", () => {
+    for (const h of ["127.0.0.1", "127.1.2.3", "localhost", "LOCALHOST", "::1", "[::1]"]) expect(isLoopbackHost(h)).toBe(true);
+    for (const h of ["0.0.0.0", "::", "192.168.1.5", "127.0.0.1.example.com", "localhost.example.com", ""]) expect(isLoopbackHost(h)).toBe(false);
+  });
+
+  test("on loopback, a CLI with no Origin and no credentials still gets the operator's bearer", async () => {
+    const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER]);
+    const c = await httpClient(s.port);
+    apiCalls.length = 0;
+    await whoami(c);
+    expect(apiCalls[0]?.authorization).toBe(`Bearer ${BEARER}`);
+    await c.close();
+  });
+
   test("listens on loopback by default", async () => {
     const s = await launch(serveCommand, ["--server-url", `${apiOrigin}/api/v1`]);
     expect(s.host).toBe("127.0.0.1");
@@ -306,6 +366,23 @@ describe("start --transport sse", () => {
 
     await c.close();
     expect(await s.terminate()).toBe(0);
+  });
+
+  test("bound beyond loopback, opening a session with no credentials of its own gets 401", async () => {
+    const s = await launch(startCommand, [
+      "--transport", "sse", "--server-url", `${apiOrigin}/api/v1`, "--bearer-auth", BEARER, "--host", "0.0.0.0",
+    ]);
+    const res = await fetch(`http://127.0.0.1:${s.port}/sse`, { headers: { accept: "text/event-stream" } });
+    expect(res.status).toBe(401);
+
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new SSEClientTransport(new URL(`http://127.0.0.1:${s.port}/sse`), {
+      requestInit: { headers: { bearerauth: OTHER_BEARER } },
+    }));
+    apiCalls.length = 0;
+    await whoami(c);
+    expect(apiCalls).toEqual([{ path: `/api/v1/users/${USER_ID}`, authorization: `Bearer ${OTHER_BEARER}` }]);
+    await c.close();
   });
 
   test("a message for a session that does not exist is a 404", async () => {

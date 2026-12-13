@@ -14,7 +14,7 @@ import {
 import { MCPServerFlags } from "../../flags.js";
 import { createMCPServer } from "../../server.js";
 import { buildSDK } from "../../tools.js";
-import { loopbackOriginOnly } from "../loopback.js";
+import { isLoopbackHost, loopbackOriginOnly, ownCredentialRequired } from "../loopback.js";
 
 import { landingPageExpress } from "../../../landing-page.js";
 
@@ -37,8 +37,12 @@ export async function main(this: LocalContext, flags: ServeCommandFlags) {
 async function startStreamableHTTP(cliFlags: ServeCommandFlags) {
   const logger = createConsoleLogger(cliFlags["log-level"]);
   const app = express();
+  const lan = !isLoopbackHost(cliFlags.host);
+  // Bound beyond loopback, the operator's flags never stand in for a caller's.
+  const disableStaticAuth = cliFlags["disable-static-auth"] || lan;
 
   app.use(loopbackOriginOnly);
+  if (lan) app.post("/mcp", ownCredentialRequired);
 
   app.use(express.json());
 
@@ -61,7 +65,7 @@ async function startStreamableHTTP(cliFlags: ServeCommandFlags) {
       scopes: cliFlags.scope,
       serverURL: cliFlags["server-url"],
       getSDK: () =>
-        buildSDK(headers, cliFlags, cliFlags["disable-static-auth"], logger),
+        buildSDK(headers, cliFlags, disableStaticAuth, logger),
       serverIdx: cliFlags["server-index"],
       instance_url: cliFlags["instance-url"],
     });
