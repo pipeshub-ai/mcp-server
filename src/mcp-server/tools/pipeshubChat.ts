@@ -27,7 +27,9 @@ import {
 } from "./_agui.js";
 import {
   errorResult,
+  failedRunResult,
   httpErrorResult,
+  isFailedConversation,
   iterateSSE,
   jsonResult,
   resolveSourceScope,
@@ -312,6 +314,9 @@ async function runChat(
   if (state.error) return errorResult(withScopeAdvice(state.error));
 
   if (state.conversation) {
+    if (isFailedConversation(state.conversation)) {
+      return failedRunResult(state.conversation);
+    }
     return jsonResult({
       ...trimConversation(state.conversation),
       recordsUsed: state.recordsUsed,

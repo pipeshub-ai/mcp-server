@@ -359,6 +359,49 @@ export function lastBotMessage(conv: any): any {
   );
 }
 
+/**
+ * True when PipesHub ended the run as `Failed`. The status is mixed-case on
+ * the wire (`Failed`), so compare without case.
+ */
+export function isFailedConversation(conv: any): boolean {
+  return typeof conv?.status === "string" && conv.status.toLowerCase() === "failed";
+}
+
+/**
+ * Why PipesHub failed the run: `failReason`, else the newest entry in
+ * `conversationErrors`. Null when the server sent neither.
+ */
+export function failReasonOf(conv: any): string | null {
+  if (typeof conv?.failReason === "string" && conv.failReason.trim()) {
+    return conv.failReason.trim();
+  }
+  const errors: any[] = Array.isArray(conv?.conversationErrors) ? conv.conversationErrors : [];
+  for (const e of [...errors].reverse()) {
+    if (typeof e?.message === "string" && e.message.trim()) return e.message.trim();
+  }
+  return null;
+}
+
+/**
+ * A run PipesHub ended as `Failed`, as a tool error. Returned as a normal
+ * result with `answer: null` and no reason, a client model cannot tell a
+ * broken agent from an empty answer, and it retries blind.
+ */
+export function failedRunResult(conv: any): CallToolResult {
+  const reason = failReasonOf(conv);
+  return errorResult(JSON.stringify({
+    conversationId: conv?._id,
+    title: conv?.title,
+    status: conv?.status,
+    failReason: reason,
+    error: reason
+      ? `PipesHub could not finish this chat: ${reason}`
+      : "PipesHub could not finish this chat and gave no reason.",
+    next: "Tell the user this run failed and give the reason. There is no answer "
+      + "for this turn. Fix the cause before you send the same request again.",
+  }));
+}
+
 export function trimConversation(conv: any) {
   const messages: any[] = Array.isArray(conv?.messages) ? conv.messages : [];
   const lastBot = lastBotMessage(conv);

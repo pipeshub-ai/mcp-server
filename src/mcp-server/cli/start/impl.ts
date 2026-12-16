@@ -13,7 +13,7 @@ import {
 } from "../../console-logger.js";
 import { MCPServerFlags } from "../../flags.js";
 import { createMCPServer } from "../../server.js";
-import { loopbackOriginOnly } from "../loopback.js";
+import { isLoopbackHost, loopbackOriginOnly, ownCredentialRequired } from "../loopback.js";
 
 import { landingPageExpress } from "../../../landing-page.js";
 import { assertTransport, resolveOrigin, resolveToken } from "../../../cli/config.js";
@@ -201,8 +201,12 @@ async function startSSE(cliFlags: StartCommandFlags) {
   const app = express();
   const sessions = new Map<string, Session>();
   const controller = new AbortController();
+  // Bound beyond loopback, the operator's flags never stand in for a caller's.
+  const lan = !isLoopbackHost(cliFlags.host);
+  const fallback = lan ? undefined : cliFlags;
 
   app.use(loopbackOriginOnly);
+  if (lan) app.get("/sse", ownCredentialRequired);
 
   app.get("/sse", async (req, res) => {
     const sessionId = crypto.randomUUID();
@@ -226,10 +230,10 @@ async function startSSE(cliFlags: StartCommandFlags) {
       ...cliFlags,
       // Security fields can be overridden via headers
       "bearer-auth": (req.headers["bearerauth"] as string)
-        ?? cliFlags["bearer-auth"],
-      "client-id": (req.headers["clientid"] as string) ?? cliFlags["client-id"],
+        ?? fallback?.["bearer-auth"],
+      "client-id": (req.headers["clientid"] as string) ?? fallback?.["client-id"],
       "client-secret": (req.headers["clientsecret"] as string)
-        ?? cliFlags["client-secret"],
+        ?? fallback?.["client-secret"],
       "token-url": (req.headers["tokenurl"] as string) ?? cliFlags["token-url"],
     };
 

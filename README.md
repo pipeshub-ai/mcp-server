@@ -12,7 +12,7 @@ PipesHub exposes a remote MCP endpoint over **Streamable HTTP** at `/mcp`. MCP C
 >
 > **Claude Code plugin:** `/plugin marketplace add pipeshub-ai/mcp-server`, then `/plugin install pipeshub@pipeshub`, adds the MCP server, the skill, and the `/pipeshub:ask` and `/pipeshub:setup` commands. It connects to `${PIPESHUB_MCP_URL:-https://app.pipeshub.com/mcp}` with `Authorization: Bearer ${PIPESHUB_MCP_TOKEN}`; export both in your shell (self-hosted: set the URL to `https://<your-instance>/mcp`), then restart Claude Code.
 
-> **Cursor plugin:** a Cursor team admin imports this repository as a team marketplace (Import from Repo; `.cursor-plugin/marketplace.json`, plugin in [`cursor-plugin/`](./cursor-plugin/README.md)) to add the local MCP server, the docs search server, the skill, and the `ask` and `setup` commands. Sign in once with `pipeshub login`; no token goes in the config.
+> **Cursor plugin:** a Cursor team admin imports this repository as a team marketplace (Import from Repo; `.cursor-plugin/marketplace.json`, plugin in [`cursor-plugin/`](./cursor-plugin/README.md)) to add PipesHub's remote MCP server, the docs search server, the skill, and the `ask` and `setup` commands. The server needs its URL, `<pipeshub-instanceurl>/mcp`: the team admin sets it in the dashboard; on an individual install Cursor does not ask, so open Customize → PipesHub → **Configure**, enter **PipesHub MCP URL**, and click **Save**. Then click **Authenticate** on the `pipeshub` server and sign in with OAuth; no token goes in the config. Self-hosted: see the [plugin README](./cursor-plugin/README.md#self-hosted).
 >
 > **Looking for the tool reference?** See [TOOLS.md](./TOOLS.md) for descriptions, arguments, and a decision guide for each tool the MCP server exposes (`pipeshub_chat`, `pipeshub_search`, `pipeshub_get_record_content`, `pipeshub_download_record`, `pipeshub_directory`, `pipeshub_sources`, `pipeshub_agents`). Searching and reading records is the recommended default; `pipeshub_chat` is optional (see [Leaving `pipeshub_chat` out](#leaving-pipeshub_chat-out)).
 >
@@ -56,7 +56,7 @@ The `/.well-known/oauth-protected-resource/mcp` discovery endpoint lists the sco
 | `kb:read`, `connector:read`, `config:read` | `pipeshub_sources`, `pipeshub_get_record_content`, `pipeshub_download_record`, `pipeshub_indexing_status` |
 | `kb:write`, `kb:upload` | `pipeshub_create_collection`, `pipeshub_upload` |
 | `connector:write`, `connector:sync` | `pipeshub_add_web_source` |
-| `user:read`, `team:read`, `usergroup:read` | `pipeshub_directory` |
+| `user:read`, `team:read` | `pipeshub_directory` |
 | `code:read` | The `pipeshub_code_*` tools |
 
 Discovery also lists `offline_access`. It is not a tool scope: it lets the client get a refresh token, so it stays signed in instead of signing in again when its access token expires.
@@ -523,7 +523,7 @@ Instead of connecting to PipesHub's remote MCP endpoint, you can run the MCP ser
 - A PipesHub instance URL
 - A credential that acts as you, so results follow your permissions. Either:
   - **No token in the config:** run `pipeshub login` once (`npm i -g @pipeshub-ai/mcp`; `--url <origin>` when self-hosted). With no `--bearer-auth`, `start` uses that sign-in, refreshes it (on PipesHub versions that issue device-login refresh tokens; otherwise it lasts an hour), and defaults `--server-url` to the instance you signed in to. It also reads `PIPESHUB_TOKEN` from the environment, sent only to `--server-url` or `PIPESHUB_BASE_URL`.
-  - **No account yet:** `pipeshub init --client <name>` creates a trial workspace on instances that offer them (PipesHub Cloud by default; it stays open for 3 days), signs the CLI in to it the same way, and adds PipesHub to that client. Add files with `pipeshub collection create` and `pipeshub upload`. It will not replace an existing sign-in without `--force`. When the instance returns a claim link, `init` prints it (and `pipeshub auth status` shows it again): the person who opens it becomes the workspace's admin and keeps it, and the CLI then signs in as them with `pipeshub login --url <origin> --no-wait` and `pipeshub login --wait`.
+  - **No account yet:** `pipeshub init --client <name>` creates a trial workspace on instances that offer them (PipesHub Cloud by default; it stays open until the `expiresAt` that `init` prints, which the instance sets), signs the CLI in to it the same way, and adds PipesHub to that client. Add files with `pipeshub collection create` and `pipeshub upload`. It will not replace an existing sign-in without `--force`. When the instance returns a claim link, `init` prints it (and `pipeshub auth status` shows it again): the person who opens it becomes the workspace's admin and keeps it, and the CLI then signs in as them with `pipeshub login --url <origin> --no-wait` and `pipeshub login --wait`.
   - Run PipesHub on your own computer instead: `pipeshub init --local`
   - **A [personal access token](https://docs.pipeshub.com/developer/personal-access-tokens)** (`phpat_…`), minted in PipesHub under Developer Settings and passed as `--bearer-auth`, as in the examples below.
 
@@ -743,7 +743,7 @@ npx @pipeshub-ai/mcp --help
 
 ### Local HTTP server
 
-`serve` (and `start --transport sse`) listens on `127.0.0.1` only. Pass `--host 0.0.0.0` to accept connections from other machines. A browser request is answered only when its `Origin` is `localhost`, `127.0.0.1` or `[::1]`; any other origin gets 403. Clients that send no `Origin` (CLIs, desktop apps) are unaffected.
+`serve` (and `start --transport sse`) listens on `127.0.0.1` only. Pass `--host 0.0.0.0` to accept connections from other machines. Bound like that, the server never uses `--bearer-auth`, `--client-id` or `--client-secret` on a caller's behalf: each request must send its own `bearerAuth` header (or a `clientID` and `clientSecret` pair), or it gets 401. A browser request is answered only when its `Origin` is `localhost`, `127.0.0.1` or `[::1]`; any other origin gets 403. Clients that send no `Origin` (CLIs, desktop apps) are unaffected.
 
 ### Retries and Timeouts
 

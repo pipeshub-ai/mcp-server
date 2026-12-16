@@ -1,7 +1,9 @@
 // Shared by `serve` and `start --transport sse`. The local server can hold an
 // operator's bearer token, so a web page the user happens to visit must not be
 // able to drive it (DNS rebinding, cross-site POSTs). A request with no
-// `Origin` header is a CLI or desktop client and is let through.
+// `Origin` header is a CLI or desktop client and is let through. Bound beyond
+// loopback, every request must also bring its own credentials, since anything
+// on the network can send a request with no `Origin`.
 
 import type { RequestHandler } from "express";
 
@@ -34,6 +36,36 @@ const ALLOWED_HEADERS = [
   "clientSecret",
   "tokenURL",
 ].join(", ");
+
+/** Whether a `--host` value accepts connections from this machine only. */
+export function isLoopbackHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[(.*)\]$/, "$1");
+  return h === "localhost" || h === "::1" || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+/**
+ * For a server bound beyond loopback: refuse with 401 a request that brings
+ * neither a `bearerAuth` header nor a `clientID` and `clientSecret` pair, so
+ * the operator's own credentials are never lent to someone on the network.
+ */
+export const ownCredentialRequired: RequestHandler = (req, res, next) => {
+  const has = (name: string) => {
+    const v = req.headers[name];
+    return typeof v === "string" && v !== "";
+  };
+  if (has("bearerauth") || (has("clientid") && has("clientsecret"))) {
+    next();
+    return;
+  }
+  res.status(401).json({
+    jsonrpc: "2.0",
+    error: {
+      code: -32001,
+      message: "Unauthorized: this server accepts network connections, so each request must send its own bearerAuth header.",
+    },
+    id: null,
+  });
+};
 
 /**
  * Refuse a browser request from any origin other than loopback with 403, and
