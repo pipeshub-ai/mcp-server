@@ -412,11 +412,23 @@ interface CachedSearch {
 }
 
 const pageCache = new Map<string, CachedSearch>();
+let cacheScope: (() => unknown) | undefined;
+
+/**
+ * For a host that changes a search's request per call beyond the tool's
+ * arguments, for example with a `beforeRequest` hook on its HTTP client: it
+ * registers what it changes, read at call time, so a later page of one call
+ * is never served from the results of a call that searched differently.
+ * Passing `undefined` removes it.
+ */
+export function setSearchCacheScope(scope: (() => unknown) | undefined): void {
+  cacheScope = scope;
+}
 
 /** A key for one caller's search; nothing secret is kept in it. */
 export function searchCacheKey(credentials: unknown, args: unknown): string {
   return createHash("sha256")
-    .update(JSON.stringify([credentials ?? null, args]))
+    .update(JSON.stringify([credentials ?? null, cacheScope?.() ?? null, args]))
     .digest("hex");
 }
 
