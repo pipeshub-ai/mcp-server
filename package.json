@@ -23,7 +23,7 @@
     "bun": "^1.2.12",
     "express": "^5.1.0",
     "nanoid": "^5.1.16",
-    "zod": "^4.0.0"
+    "zod": "^4.6.6"
   },
   "overrides": {
     "@modelcontextprotocol/sdk": "^1.32.0"
