@@ -412,16 +412,33 @@ interface CachedSearch {
 }
 
 const pageCache = new Map<string, CachedSearch>();
-let cacheScope: (() => unknown) | undefined;
+/** A JSON value: it is serialized into the cache key as is. */
+export type SearchCacheScopeValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | SearchCacheScopeValue[]
+  | { [key: string]: SearchCacheScopeValue };
+
+let cacheScope: (() => SearchCacheScopeValue) | undefined;
 
 /**
  * For a host that changes a search's request per call beyond the tool's
  * arguments, for example with a `beforeRequest` hook on its HTTP client: it
  * registers what it changes, read at call time, so a later page of one call
  * is never served from the results of a call that searched differently.
+ *
+ * One scope per process: a later registration replaces the earlier one, so a
+ * process that embeds the server more than once registers one function that
+ * covers every embedding. The function must not throw, and must return plain
+ * JSON (no Map, Set, BigInt or cycles), since its value is hashed as JSON.
  * Passing `undefined` removes it.
  */
-export function setSearchCacheScope(scope: (() => unknown) | undefined): void {
+export function setSearchCacheScope(
+  scope: (() => SearchCacheScopeValue) | undefined,
+): void {
   cacheScope = scope;
 }
 
