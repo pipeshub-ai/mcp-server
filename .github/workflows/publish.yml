@@ -46,7 +46,9 @@ jobs:
       # in place of a token, so there is no secret to expire. It needs npm 11.5.1
       # or later, and Node 22 ships npm 10. The package's Trusted Publisher on
       # npmjs.com must name this repository and this file, publish.yml: renaming
-      # the file breaks publishing until that setting is changed too.
+      # the file breaks publishing until that setting is changed too. It must
+      # also allow the action "npm publish": a new Trusted Publisher allows
+      # only staged publishing unless that is ticked, and this step is refused.
       - run: npm install -g npm@^11.5.1
 
       - run: npm publish --access public
