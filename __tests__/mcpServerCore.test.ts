@@ -337,10 +337,11 @@ describe("x-request-id tracing", () => {
     expect([...counts.values()]).toEqual([2, 2]);
   });
 
-  test("the id carries the caller's userId when the bearer is a JWT that has one", async () => {
+  test("the id never carries the caller's userId, even when the bearer is a JWT that has one", async () => {
     const { client, backend: be } = await connect({ bearer: jwt({ userId: "u-42" }) });
     await client.callTool({ name: "pipeshub_agents", arguments: {} });
-    expect(be.requestIds[0]).toMatch(/^mcp-u-42-[\w-]+$/);
+    expect(be.requestIds[0]).toMatch(/^mcp-[\w-]{21}$/);
+    expect(be.requestIds[0]).not.toContain("u-42");
   });
 
   test("an opaque token gets an id without a userId", async () => {

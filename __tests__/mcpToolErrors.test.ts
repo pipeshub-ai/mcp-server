@@ -187,17 +187,17 @@ describe("a rate limit tells the model how long to wait", () => {
     const res = await limited({ "retry-after": "60" });
 
     expect(res.isError).toBe(true);
-    expect(res.text).toBe(
-      "Agent list request failed (HTTP 429 Too Many Requests). Too many requests. "
-        + "Rate limited: PipesHub asked to wait 60 s before retrying.",
-    );
+    expect(res.text).toMatch(new RegExp(
+      "^Agent list request failed \\(HTTP 429 Too Many Requests\\)\\. Too many requests\\. "
+        + "Request id: mcp-[\\w-]{21}\\. Rate limited: PipesHub asked to wait 60 s before retrying\\.$",
+    ));
   });
 
   test("an HTTP-date Retry-After is turned into seconds, on a 503 too", async () => {
     const at = new Date(Date.now() + 90_000).toUTCString();
     const res = await limited({ "retry-after": at }, 503);
 
-    expect(res.text).toMatch(/Service Unavailable\)\. Too many requests\. PipesHub asked to wait (8[89]|9[01]) s before retrying\.$/);
+    expect(res.text).toMatch(/Service Unavailable\)\. Too many requests\. Request id: mcp-[\w-]{21}\. PipesHub asked to wait (8[89]|9[01]) s before retrying\.$/);
   });
 
   test("a 429 with no Retry-After still says to wait", async () => {

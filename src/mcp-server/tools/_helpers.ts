@@ -8,6 +8,7 @@ import { Security } from "../../models/security.js";
 import { PipeshubCore } from "../../core.js";
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { encodeCite } from "../cite.js";
+import { getRequestContextStore } from "../../hooks/request-context.js";
 import { agentsListAgents } from "../../funcs/agentsListAgents.js";
 import { connectorGetConnectorStats } from "../../funcs/connectorGetConnectorStats.js";
 import { knowledgeHubGetKnowledgeHubRootNodes } from "../../funcs/knowledgeHubGetKnowledgeHubRootNodes.js";
@@ -231,8 +232,18 @@ export async function httpErrorResult(
     : "";
   return errorResult(
     `${context} failed (HTTP ${response.status} ${response.statusText}).`
-      + `${detail}${hint}${waitHint(response)}`,
+      + `${detail}${hint}${requestIdNote(response)}${waitHint(response)}`,
   );
+}
+
+/**
+ * The id to quote to whoever runs the instance: the one PipesHub answered
+ * with, else the one this call sent. Only a safe, short id is repeated.
+ */
+function requestIdNote(response: Response): string {
+  const id = response.headers.get("x-request-id")
+    ?? getRequestContextStore()?.finalId;
+  return id && /^[A-Za-z0-9._:-]{1,64}$/.test(id) ? ` Request id: ${id}.` : "";
 }
 
 /** What a 403 (other than a missing scope) or a 404 tells the model. */
