@@ -242,7 +242,7 @@ export async function httpErrorResult(
  */
 function requestIdNote(response: Response): string {
   const id = response.headers.get("x-request-id")
-    ?? getRequestContextStore()?.finalId;
+    ?? getRequestContextStore()?.sentId;
   return id && /^[A-Za-z0-9._:-]{1,64}$/.test(id) ? ` Request id: ${id}.` : "";
 }
 

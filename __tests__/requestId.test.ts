@@ -24,6 +24,15 @@ describe("request id", () => {
     expect(send({ "x-request-id": "web-outer" }).headers.get("x-request-id")).toBe("web-outer");
   });
 
+  test("an error that names no id quotes the id the failing request went out with", async () => {
+    bindNewRequestId();
+    send();
+    send({ "x-request-id": "web-outer" });
+    const text = (await httpErrorResult(new Response("", { status: 500 }), "Search"))!
+      .content.map((c) => ("text" in c ? c.text : "")).join("");
+    expect(text).toContain("Request id: web-outer.");
+  });
+
   test("a failed call tells the model the id to quote", async () => {
     const answered = new Response("", { status: 500, headers: { "x-request-id": "mcp-abc" } });
     const result = await httpErrorResult(answered, "Search");

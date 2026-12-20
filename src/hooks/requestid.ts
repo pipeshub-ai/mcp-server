@@ -15,11 +15,13 @@ const REQUEST_ID_HEADER = "x-request-id";
 
 export class RequestIDHook implements BeforeRequestHook {
   beforeRequest(_hookCtx: BeforeRequestContext, request: Request): Request {
-    if (request.headers.get(REQUEST_ID_HEADER)) {
+    const store = getRequestContextStore();
+    const carried = request.headers.get(REQUEST_ID_HEADER);
+    if (carried) {
+      if (store) store.sentId = carried;
       return request;
     }
 
-    const store = getRequestContextStore();
     if (!store) {
       // No bound tool-call context (shouldn't happen in practice).
       request.headers.set(REQUEST_ID_HEADER, newRequestId());
@@ -27,6 +29,7 @@ export class RequestIDHook implements BeforeRequestHook {
     }
 
     store.finalId ??= `mcp-${store.random}`;
+    store.sentId = store.finalId;
     request.headers.set(REQUEST_ID_HEADER, store.finalId);
     return request;
   }

@@ -23,6 +23,8 @@ import { nanoid } from "nanoid";
 export interface RequestContextStore {
   random: string;
   finalId?: string;
+  /** The id the latest request of this call went out with: an error that names no id quotes it. */
+  sentId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContextStore>();
