@@ -611,3 +611,52 @@ describe("citations card: the first few, then +N more", () => {
     expect(visibleCitations(list(0), false)).toEqual({ shown: [] });
   });
 });
+
+// A converted preview is cached per caller: one caller's PDF of a record is never served to another,
+// and a refused conversion is not cached.
+describe("pipeshub_preview_record as pdf: the cache is per caller", () => {
+  const callCtx = () => ({ signal: new AbortController().signal }) as any;
+  const coreWith = (token: string, fetcher: (input: RequestInfo | URL) => Promise<Response>) =>
+    new PipeshubCore({
+      serverURL: "http://p.test/api/v1",
+      security: { bearerAuth: token },
+      httpClient: new HTTPClient({ fetcher }),
+    });
+
+  test("two callers, same record: each gets the PDF converted for them", async () => {
+    clearPreviewCache();
+    const asked: string[] = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const auth = req.headers.get("authorization") ?? "";
+      asked.push(`${auth}|${new URL(req.url).searchParams.get("convertTo")}`);
+      const byte = auth.endsWith("alice") ? 1 : 2;
+      return new Response(new Uint8Array([byte, byte]), { headers: { "content-type": "application/pdf" } });
+    };
+    const a = await tool$pipeshubPreviewRecord.tool(coreWith("alice", fetcher), { recordId: "r1", offset: 0, as: "pdf" }, callCtx());
+    const b = await tool$pipeshubPreviewRecord.tool(coreWith("bob", fetcher), { recordId: "r1", offset: 0, as: "pdf" }, callCtx());
+    expect(asked).toEqual(["Bearer alice|application/pdf", "Bearer bob|application/pdf"]);
+    expect((a.structuredContent as any).bytes).toBe(Buffer.from([1, 1]).toString("base64"));
+    expect((b.structuredContent as any).bytes).toBe(Buffer.from([2, 2]).toString("base64"));
+  });
+
+  test("a refused conversion is an error and the next call asks again", async () => {
+    clearPreviewCache();
+    let n = 0;
+    const fetcher = async () =>
+      ++n === 1
+        ? new Response("no", { status: 404 })
+        : new Response(new Uint8Array([7]), { headers: { "content-type": "application/pdf" } });
+    const core = coreWith("t", fetcher);
+    const first = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
+    expect(first.isError).toBe(true);
+    const second = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
+    expect(second.isError ?? false).toBe(false);
+  });
+
+  test("as accepts only pdf", () => {
+    const schema = z.object(tool$pipeshubPreviewRecord.args);
+    expect(schema.safeParse({ recordId: "r", as: "docx" }).success).toBe(false);
+    expect(schema.safeParse({ recordId: "r", as: "pdf" }).success).toBe(true);
+  });
+});
