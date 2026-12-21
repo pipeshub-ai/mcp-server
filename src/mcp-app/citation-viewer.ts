@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import * as docx from "docx-preview";
 import DOMPurify from "dompurify";
 import { COLLAPSED_CITATIONS, visibleCitations } from "./collapse.js";
+import { type DocKind, isCsv, isPresentation, kindOf, pageLabel, previewArguments } from "./doc-kind.js";
 // The view's sandbox may not allow a worker, so pdf.js runs on the main
 // thread: it uses the worker module found on `globalThis.pdfjsWorker`.
 import * as pdfjsWorker from "pdfjs-dist/build/pdf.worker.mjs";
@@ -85,7 +86,8 @@ function connectorIcon(connector: string): string | undefined {
 function fileBadge(c: Citation) {
   const kind = c.kind === "web" ? "web" : kindOf(c);
   const ext = (c.extension ?? "").toUpperCase();
-  const [cls, label] = kind === "pdf" ? ["pdf", "PDF"]
+  const [cls, label] = isPresentation(c) ? ["ppt", "PPT"]
+    : kind === "pdf" ? ["pdf", "PDF"]
     : kind === "sheet" ? ["sheet", ext === "CSV" ? "CSV" : "XLS"]
     : kind === "docx" ? ["doc", "DOC"]
     : kind === "web" ? ["web", "WEB"]
@@ -105,7 +107,7 @@ function fileBadge(c: Citation) {
 
 /** Where the citation is: a page, a row, or a paragraph. */
 function locationOf(c: Citation): string | undefined {
-  if (c.pageNum?.length) return `Page ${c.pageNum[0]}`;
+  if (c.pageNum?.length) return pageLabel(c);
   if (c.blockNum?.length && kindOf(c) !== "sheet") return `¶ ${c.blockNum[0]}`;
   // A sheet's row is known once its rows are checked against the quote.
   if (c.blockNum?.length && workbook && workbookRecord === c.recordId) return `Row ${citedRow(c)}`;
@@ -184,8 +186,10 @@ function showLoader(c: Citation) {
   };
 }
 
-function loadFile(recordId: string) {
-  let file = files.get(recordId);
+function loadFile(recordId: string, c: Citation) {
+  // A presentation comes as its PDF: the variant keeps the two apart.
+  const key = `${recordId}|${previewArguments(c, 0).as ?? ""}`;
+  let file = files.get(key);
   if (!file) {
     file = (async () => {
       const parts: Uint8Array[] = [];
@@ -194,7 +198,7 @@ function loadFile(recordId: string) {
       while (offset !== undefined) {
         const res = await app.callServerTool({
           name: "pipeshub_preview_record",
-          arguments: { recordId, offset },
+          arguments: previewArguments(c, offset),
         });
         const sc = res.structuredContent as any;
         if (res.isError || !sc) {
@@ -214,29 +218,15 @@ function loadFile(recordId: string) {
       }
       return { bytes, mimeType };
     })();
-    files.set(recordId, file);
-    file.catch(() => files.delete(recordId));
+    files.set(key, file);
+    file.catch(() => files.delete(key));
   }
   return file;
 }
 
 let displayMode: string = "inline";
 /** How the open record is shown: drawn pages, a spreadsheet, or the cited text. */
-let docKind: "pdf" | "sheet" | "docx" | "text" = "text";
-
-const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-const SHEET_EXTENSIONS = new Set(["xlsx", "xlsm", "xls", "xlsb", "ods", "csv", "tsv"]);
-const isCsv = (c: Citation) =>
-  c.extension === "csv" || c.mimeType === "text/csv" || c.mimeType === "application/csv";
-
-function kindOf(c: Citation): typeof docKind {
-  if (c.mimeType === "application/pdf" || c.extension === "pdf") return "pdf";
-  if (c.extension === "docx" || c.mimeType === DOCX_MIME) return "docx";
-  const mime = c.mimeType ?? "";
-  if (SHEET_EXTENSIONS.has(c.extension ?? "") || isCsv(c)
-    || mime.includes("spreadsheet") || mime.includes("ms-excel")) return "sheet";
-  return "text";
-}
+let docKind: DocKind = "text";
 
 /** What a file is by its first bytes and, for a zip, the parts it lists. */
 function sniffKind(bytes: Uint8Array): typeof docKind {
@@ -291,7 +281,7 @@ async function openPreview(c: Citation) {
   const unknownType = !c.mimeType && !c.extension && c.kind !== "web";
   const file = !c.recordId || c.previewRenderable === false || (docKind === "text" && !unknownType)
     ? null
-    : loadFile(c.recordId);
+    : loadFile(c.recordId, c);
   if (file) showLoader(c);
   else showText(c);
   await setDisplayMode("fullscreen");
@@ -303,7 +293,7 @@ async function openPreview(c: Citation) {
     // What the file is, when its type says so: PipesHub may store a Word
     // upload as the PDF it converted it to.
     // A generic type (application/octet-stream) leaves the bytes to say.
-    const stored = kindOf({ number: c.number, text: "", mimeType });
+    const stored = kindOf({ mimeType });
     const sniffed = stored === "text" ? sniffKind(bytes) : stored;
     if (sniffed !== "text") docKind = sniffed;
     if (docKind === "text") {
@@ -313,7 +303,7 @@ async function openPreview(c: Citation) {
     $("zoom").classList.toggle("hidden", docKind !== "pdf");
     if (docKind === "pdf") {
       await renderPdf(bytes.slice(), sameRecord, token);
-      // A Word record converted to PDF has no boxes: find its quotes instead.
+      // A Word or PowerPoint record converted to PDF has no boxes: find its quotes instead.
       await locateQuotes(sameRecord, token);
     }
     else if (docKind === "sheet") {

@@ -21,6 +21,7 @@ import {
 } from "../src/mcp-server/tools/pipeshubPreviewRecord.js";
 import { tool$pipeshubShowCitations } from "../src/mcp-server/tools/pipeshubShowCitations.js";
 import { visibleCitations } from "../src/mcp-app/collapse.js";
+import { kindOf, pageLabel, previewArguments } from "../src/mcp-app/doc-kind.js";
 
 // The citation viewer is the MCP Apps view a host such as Claude shows after
 // an answer: the model calls `pipeshub_show_citations` with the cite codes of
@@ -366,6 +367,15 @@ describe("pipeshub_show_citations", () => {
   });
 
   // Seen on ChatGPT: with `quote` optional it sent only cites, and every card was blank.
+  test("a presentation's page is named as its slide", async () => {
+    const deck = "<record>\nRecord ID: R\nName: Roadmap.pptx\n"
+      + "MIME Type: application/vnd.openxmlformats-officedocument.presentationml.presentation\n\nbody";
+    const out = await tool$pipeshubShowCitations.tool(client([], 200, deck), {
+      citations: [{ cite: `${RID}.3.7..`, quote: "Q3 goals" }],
+    }, ctx());
+    expect((out.content[0] as { text: string }).text).toContain("[1] Roadmap.pptx, slide 3");
+  });
+
   test("a citation without a quote is refused by the schema", () => {
     const schema = z.object(tool$pipeshubShowCitations.args);
     expect(schema.safeParse({ citations: [{ cite: `${RID}.1...` }] }).success).toBe(false);
@@ -528,9 +538,59 @@ describe("pipeshub_preview_record", () => {
     expect(out.structuredContent).toEqual({ mimeType: "application/pdf", totalBytes: 4, offset: 4, bytes: "" });
   });
 
+  test("as a PDF, it asks PipesHub to convert the file, and the original and the PDF never answer each other", async () => {
+    const asked: Array<string | null> = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      const convertTo = new URL((input as Request).url).searchParams.get("convertTo");
+      asked.push(convertTo);
+      return convertTo
+        ? new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf" } })
+        : new Response(new Uint8Array([9]), { headers: { "content-type": "application/octet-stream" } });
+    };
+    const core = new PipeshubCore({
+      serverURL: "http://pipeshub.test/api/v1",
+      security: { bearerAuth: "t" },
+      httpClient: new HTTPClient({ fetcher }),
+    });
+    const pdf = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0, as: "pdf" }, ctx());
+    const original = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0 }, ctx());
+    const pdfAgain = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0, as: "pdf" }, ctx());
+    expect(asked).toEqual(["application/pdf", null]);
+    expect(pdf.structuredContent).toMatchObject({ mimeType: "application/pdf", totalBytes: 3 });
+    expect(original.structuredContent).toMatchObject({ mimeType: "application/octet-stream", totalBytes: 1 });
+    expect(pdfAgain.structuredContent).toEqual(pdf.structuredContent);
+  });
+
   test("a refused record is an error, not an empty file", async () => {
     const out = await tool$pipeshubPreviewRecord.tool(client(new Uint8Array(0), 403), { recordId: "r1", offset: 0 }, ctx());
     expect(out.isError).toBe(true);
+  });
+});
+
+describe("presentation citations in the viewer", () => {
+  const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  const deck = { number: 1, text: "Q3 goals", recordId: "r1", extension: "pptx", pageNum: [3] };
+
+  test("a PowerPoint record is fetched as the PDF PipesHub converts it to, and drawn as pages", () => {
+    expect(previewArguments(deck, 0)).toEqual({ recordId: "r1", offset: 0, as: "pdf" });
+    expect(kindOf(deck)).toBe("pdf");
+    for (const c of [
+      { number: 1, text: "", mimeType: PPTX },
+      { number: 1, text: "", mimeType: "application/vnd.ms-powerpoint" },
+      { number: 1, text: "", extension: "ppt" },
+      { number: 1, text: "", mimeType: "application/vnd.google-apps.presentation" },
+    ]) {
+      expect({ kind: kindOf(c), as: previewArguments({ ...c, recordId: "r1" }, 0).as }).toEqual({ kind: "pdf", as: "pdf" });
+    }
+  });
+
+  test("its page is shown as the slide; other records are fetched as stored and keep their page", () => {
+    expect(pageLabel(deck)).toBe("Slide 3");
+    const report = { number: 2, text: "", recordId: "r2", extension: "pdf", pageNum: [4] };
+    expect(previewArguments(report, 512)).toEqual({ recordId: "r2", offset: 512 });
+    expect(pageLabel(report)).toBe("Page 4");
+    // PipesHub does not convert OpenDocument presentations: they stay quotes.
+    expect(kindOf({ number: 3, text: "", extension: "odp" })).toBe("text");
   });
 });
 
