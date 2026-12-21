@@ -73,6 +73,10 @@ search without \`apps\`, across every source.
   cut off with "…".
 - Current state: the later decision by the date its own text gives, not
   by when a record was last changed. Take a vote's outcome from its result.
+  When several versions of a document appear, say which is latest or final
+  and why (its date, status or a stated replacement), citing both.
+- Sources giving different values for the same item: say they disagree and
+  cite each; never pick one silently.
 - Every number, date, name or cause must come from a record you cite.
   \`Summary\` and \`Topics\` lines are written by PipesHub's model: confirm
   in the record's own text.

@@ -414,7 +414,10 @@ describe("description budget", () => {
   // instructions, and PipesHub's /mcp may append its code-tool section, so
   // the full text (chat and the citations step included) stays under 3,500.
   // Cut from 7,751 on 2026-11-03, keeping every rule that changes behaviour.
-  const INSTRUCTIONS_MAX = 3500;
+  // Raised 2026-12-21 by 250 for sources that disagree and document versions
+  // (about 240 characters): the host writes the answer from its own search, so
+  // no PipesHub prompt carries that rule. 3,750 is still under 4,096.
+  const INSTRUCTIONS_MAX = 3750;
 
   test.each([...byName.entries()])("%s stays under the per-tool ceiling", (name, desc) => {
     expect({ name, chars: desc.length <= PER_TOOL_MAX })
@@ -431,5 +434,16 @@ describe("description budget", () => {
       expect(pipeshubInstructions({ chat }).length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
     }
     expect(PIPESHUB_INSTRUCTIONS).toMatch(/^PipesHub searches the user's company/);
+  });
+});
+
+describe("the instructions keep every value when sources disagree", () => {
+  // The host writes the answer from its own search and read, so no PipesHub
+  // prompt reaches it: the server instructions are the only place to say it.
+  test.each([true, false])("chat %p: say they disagree and cite each; name the latest version and why", (chat) => {
+    const text = pipeshubInstructions({ chat }).replace(/\s+/g, " ");
+    expect(text).toContain("Sources giving different values for the same item: say they disagree and cite each");
+    expect(text).toContain("When several versions of a document appear, say which is latest or final and why");
+    expect(text).toContain("citing both");
   });
 });
