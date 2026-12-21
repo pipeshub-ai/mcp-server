@@ -12,14 +12,9 @@
  * tool/resource/prompt handler — `enterWith` binds the store for the rest of
  * that handler's execution (sync remainder + everything it awaits).
  *
- * The final id (`mcp-<userId>-<random>` or `mcp-<random>`) can't be composed
- * at bind time — `getClient` only has a `PipeshubCore`, not yet a resolved
- * `Authorization` header, and resolving security may be async (OAuth2)
- * while `getClient` must stay sync (generated call sites pass its return
- * value straight into a handler, never await it). So only the random suffix
- * is fixed here; `requestid.ts`'s hook fills in `finalId` off the first
- * outbound request's `Authorization` header and every later call in the
- * same tool invocation reuses that cached value.
+ * Only the random part is fixed here; `requestid.ts`'s hook composes the
+ * final id (`mcp-<random>`) on the first outbound request and every later
+ * call in the same tool invocation reuses it.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -28,6 +23,8 @@ import { nanoid } from "nanoid";
 export interface RequestContextStore {
   random: string;
   finalId?: string;
+  /** The id the latest request of this call went out with: an error that names no id quotes it. */
+  sentId?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContextStore>();

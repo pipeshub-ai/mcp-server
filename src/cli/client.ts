@@ -227,6 +227,8 @@ async function postMcp(
       // QM provides no turn or trace identifier in the sandbox environment,
       // so correlation has to start here. Echoed back in the JSON output.
       "x-pipeshub-request-id": opts.requestId,
+      // The id PipesHub logs the call under (the header above only marks a CLI call).
+      "x-request-id": opts.requestId,
       // Lets the instance's usage events tell CLI traffic from other clients.
       "x-pipeshub-channel": "pipeshub-cli",
     },
