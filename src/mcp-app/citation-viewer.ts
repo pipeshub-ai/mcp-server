@@ -12,7 +12,7 @@ import * as XLSX from "xlsx";
 import * as docx from "docx-preview";
 import DOMPurify from "dompurify";
 import { COLLAPSED_CITATIONS, visibleCitations } from "./collapse.js";
-import { type DocKind, isCsv, isPresentation, kindOf, pageLabel, previewArguments } from "./doc-kind.js";
+import { type DocKind, isCsv, isPresentation, kindOf, pageLabel, previewArguments, quotePages } from "./doc-kind.js";
 // The view's sandbox may not allow a worker, so pdf.js runs on the main
 // thread: it uses the worker module found on `globalThis.pdfjsWorker`.
 import * as pdfjsWorker from "pdfjs-dist/build/pdf.worker.mjs";
@@ -718,37 +718,37 @@ const QUOTE_SEARCH_MAX_PAGES = 200;
  * to PDF) one: the cited page if the quote is found there, else the page
  * whose text holds most of the quote, and the extent of the lines on it that
  * the quote contains. The cited page comes first so text repeated on an
- * earlier page, such as a header, does not move the citation.
+ * earlier page, such as a header, does not move the citation. A slide stays
+ * on its slide: only that page is searched, and without a match it keeps no box.
  */
 async function locateQuotes(list: Citation[], token: number) {
   const pending = list.filter((c) => !c.boundingBox && c.text.trim().length >= 8);
   if (!pdfDoc || pending.length === 0) return;
-  const pages = Math.min(pdfDoc.numPages, QUOTE_SEARCH_MAX_PAGES);
-  const texts: Array<{ items: any[]; vp: pdfjs.PageViewport }> = [];
-  for (let n = 1; n <= pages; n++) {
-    const page = await pdfDoc.getPage(n);
-    const content = await page.getTextContent();
-    if (token !== previewToken) return;
-    texts.push({ items: content.items, vp: page.getViewport({ scale: 1 }) });
-  }
+  const texts = new Map<number, { items: any[]; vp: pdfjs.PageViewport }>();
   for (const c of pending) {
     const quote = c.text.toLowerCase().replace(/\s+/g, " ");
     let best: { page: number; score: number; hits: any[] } | undefined;
     let onCitedPage: typeof best;
-    for (const [i, { items }] of texts.entries()) {
-      const hits = items.filter((it) => {
+    for (const n of quotePages(c, pdfDoc.numPages, QUOTE_SEARCH_MAX_PAGES)) {
+      if (!texts.has(n)) {
+        const page = await pdfDoc.getPage(n);
+        const content = await page.getTextContent();
+        if (token !== previewToken) return;
+        texts.set(n, { items: content.items, vp: page.getViewport({ scale: 1 }) });
+      }
+      const hits = texts.get(n)!.items.filter((it) => {
         const t = String(it.str ?? "").toLowerCase().replace(/\s+/g, " ").trim();
         return t.length >= 8 && quote.includes(t);
       });
-      const score = hits.reduce((n, it) => n + String(it.str).length, 0);
-      const found = { page: i + 1, score, hits };
+      const score = hits.reduce((sum, it) => sum + String(it.str).length, 0);
+      const found = { page: n, score, hits };
       if (score > 0 && found.page === c.pageNum?.[0]) onCitedPage = found;
       if (score > (best?.score ?? 0)) best = found;
     }
     const chosen = onCitedPage ?? best;
     if (!chosen) continue;
     const { page, hits } = chosen;
-    const vp = texts[page - 1]!.vp;
+    const vp = texts.get(page)!.vp;
     const rects = hits.map((it) => vp.convertToViewportRectangle([
       it.transform[4], it.transform[5], it.transform[4] + it.width, it.transform[5] + it.height,
     ]));

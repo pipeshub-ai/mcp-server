@@ -40,3 +40,13 @@ export function previewArguments(c: Typed, offset: number) {
 export function pageLabel(c: Typed): string {
   return `${isPresentation(c) ? "Slide" : "Page"} ${c.pageNum?.[0]}`;
 }
+
+/**
+ * The pages a citation's quote is looked for on. A slide is where PipesHub says it is, so a
+ * presentation's cited slide is the only page, even past `limit`; other records search the first `limit` pages.
+ */
+export function quotePages(c: Typed, numPages: number, limit: number): number[] {
+  const slide = isPresentation(c) ? c.pageNum?.[0] : undefined;
+  if (slide !== undefined) return slide >= 1 && slide <= numPages ? [slide] : [];
+  return Array.from({ length: Math.min(numPages, limit) }, (_, i) => i + 1);
+}

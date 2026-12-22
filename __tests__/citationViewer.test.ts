@@ -21,7 +21,7 @@ import {
 } from "../src/mcp-server/tools/pipeshubPreviewRecord.js";
 import { tool$pipeshubShowCitations } from "../src/mcp-server/tools/pipeshubShowCitations.js";
 import { visibleCitations } from "../src/mcp-app/collapse.js";
-import { kindOf, pageLabel, previewArguments } from "../src/mcp-app/doc-kind.js";
+import { kindOf, pageLabel, previewArguments, quotePages } from "../src/mcp-app/doc-kind.js";
 
 // The citation viewer is the MCP Apps view a host such as Claude shows after
 // an answer: the model calls `pipeshub_show_citations` with the cite codes of
@@ -608,6 +608,27 @@ describe("presentation citations in the viewer", () => {
     // PipesHub does not convert OpenDocument presentations: they stay quotes.
     expect(kindOf({ number: 3, text: "", extension: "odp" })).toBe("text");
   });
+
+  test("a slide's quote is looked for on its own slide only, even past the search limit; other records search the first pages", () => {
+    expect(quotePages({ ...deck, pageNum: [3] }, 400, 200)).toEqual([3]);
+    expect(quotePages({ ...deck, pageNum: [350] }, 400, 200)).toEqual([350]);
+    expect(quotePages({ ...deck, pageNum: [9] }, 5, 200)).toEqual([]);
+    expect(quotePages({ number: 2, text: "", extension: "docx", pageNum: [3] }, 4, 200)).toEqual([1, 2, 3, 4]);
+    expect(quotePages({ number: 2, text: "", extension: "docx" }, 400, 200)).toHaveLength(200);
+  });
+
+  test("a specific type wins over a .pptx name; the name decides only when the type is missing or generic", () => {
+    const SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const named = { number: 1, text: "", recordId: "r1", extension: "pptx", pageNum: [2] };
+    const sheet = { ...named, mimeType: SHEET };
+    expect([kindOf(sheet), previewArguments(sheet, 0).as, pageLabel(sheet)]).toEqual(["sheet", undefined, "Page 2"]);
+    const pdf = { ...named, mimeType: "application/pdf" };
+    expect([kindOf(pdf), previewArguments(pdf, 0).as, pageLabel(pdf)]).toEqual(["pdf", undefined, "Page 2"]);
+    for (const mimeType of [undefined, "application/octet-stream"]) {
+      const c = { ...named, mimeType };
+      expect([kindOf(c), previewArguments(c, 0).as, pageLabel(c)]).toEqual(["pdf", "pdf", "Slide 2"]);
+    }
+  });
 });
 
 describe("citations card: the first few, then +N more", () => {
@@ -658,16 +679,20 @@ describe("pipeshub_preview_record as pdf: the cache is per caller", () => {
 
   test("a refused conversion is an error and the next call asks again", async () => {
     clearPreviewCache();
-    let n = 0;
-    const fetcher = async () =>
-      ++n === 1
+    const asked: Array<string | null> = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      asked.push(new URL((input as Request).url).searchParams.get("convertTo"));
+      return asked.length === 1
         ? new Response("no", { status: 404 })
         : new Response(new Uint8Array([7]), { headers: { "content-type": "application/pdf" } });
+    };
     const core = coreWith("t", fetcher);
     const first = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
     expect(first.isError).toBe(true);
     const second = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
     expect(second.isError ?? false).toBe(false);
+    expect(asked).toEqual(["application/pdf", "application/pdf"]);
+    expect((second.structuredContent as any).bytes).toBe(Buffer.from([7]).toString("base64"));
   });
 
   test("as accepts only pdf", () => {
