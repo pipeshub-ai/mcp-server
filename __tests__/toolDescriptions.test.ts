@@ -300,15 +300,18 @@ describe("descriptions say what the tools actually return", () => {
     const text = PIPESHUB_INSTRUCTIONS.replace(/\s+/g, " ");
     expect(text).toContain("## Say only what you read");
     expect(text).toContain("\"not found in what I searched\"");
-    expect(text).toContain("its `Read:` line says the whole record was shown");
+    // A complete thread read says "the whole thread (N records)", so the rule names both.
+    expect(text).toContain("its `Read:` line says the whole record or thread was shown");
     // A thread read can say "the whole thread" and still report records it
     // could not load, or a channel note that more threads were not read.
     expect(text).toContain("no gap (`Lost:`, unread replies or threads) is reported");
     expect(text).toContain("An extract is not a whole read");
     expect(text).toContain("navigate shows which records exist, not what they say");
+    // Lookup resolves only these (the tool's `mode` text, connectorLookupRecordByIdentifier): a title goes to search.
+    expect(text).toContain('An issue key, link or ID starts with `mode:"lookup"`');
     expect(text).toContain("A read ending in `Next:` is unfinished");
     expect(text).toContain("Never finish a passage cut off");
-    expect(text).toContain("by the date its own text gives, not when a record was last changed");
+    expect(text).toContain("by the date in its own text, not a record's last change");
     expect(text).toContain("A vote's outcome is its result");
     expect(text).toContain("`Summary` and `Topics` lines (model-written)");
     expect(pipeshubInstructions({ chat: false })).toContain("## Say only what you read");

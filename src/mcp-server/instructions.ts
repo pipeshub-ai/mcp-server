@@ -28,8 +28,8 @@ export const SHOW_CITATIONS_STEP = `4. Before answering, call \`pipeshub_show_ci
 // most change an answer come first. Budget: __tests__/toolDescriptions.test.ts.
 export function pipeshubInstructions({ chat, actions = true }: InstructionOptions): string {
   const orChat = chat ? " or trust a chat answer" : "";
-  return `PipesHub searches the user's company Slack, Drive, Jira, Confluence, Gmail
-and 50+ other sources with their permissions. For company docs, tickets,
+  return `PipesHub searches the user's company Slack, Drive, Jira, Confluence and 50+
+other sources with their permissions. For company docs, tickets,
 chats or people, do NOT answer from your own knowledge.
 
 ## Say only what you read
@@ -38,15 +38,15 @@ chats or people, do NOT answer from your own knowledge.
   cite each; never pick one silently.
 - Several versions of a document: say which is latest or final and why
   (date, status, stated replacement), citing both, or that nothing shows it.
-- Current state: the later decision by the date its own text gives, not
-  when a record was last changed. A vote's outcome is its result.
+- Current state: the later decision by the date in its own text, not a
+  record's last change. A vote's outcome is its result.
 - Every number, date, name or cause comes from a record you cite; confirm
   \`Summary\` and \`Topics\` lines (model-written) in its text.
 - Missing: search its exact name or number, then say "not found in what I
   searched". Say a record does not mention it only when its \`Read:\` line
-  says the whole record was shown and no gap (\`Lost:\`, unread replies or
-  threads) is reported. An extract is not a whole read; navigate shows which
-  records exist, not what they say.
+  says the whole record or thread was shown and no gap (\`Lost:\`, unread
+  replies or threads) is reported. An extract is not a whole read; navigate
+  shows which records exist, not what they say.
 - A read ending in \`Next:\` is unfinished: read on. Never finish a passage
   cut off with "…".
 
@@ -59,12 +59,12 @@ chats or people, do NOT answer from your own knowledge.
    you read. For "all", "every" or "how many", do not stop at the first
    matches.
 ${SHOW_CITATIONS_STEP}
-A named record starts with \`mode:"lookup"\`, and "how many / all / every"
-with \`mode:"navigate"\`: do NOT count search hits${orChat}. Never guess a
-\`recordId\`. Over a span of time, use \`timeline\` and date filters
+An issue key, link or ID starts with \`mode:"lookup"\`, and "how many / all /
+every" with \`mode:"navigate"\`: do NOT count search hits${orChat}. Never
+guess a \`recordId\`. Over a span of time, use \`timeline\` and date filters
 widened past its end; on a plain search they match when a record was
 written. For "has this changed?", search for both the current state and the
-earlier one. Read whole (\`mode:"content"\`) to summarize, list or compare.
+earlier one. Read whole (\`mode:"content"\`) to summarize or compare.
 ${chat ? chatSection(actions) : ""}`;
 }
 
