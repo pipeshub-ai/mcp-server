@@ -19,83 +19,66 @@ export interface InstructionOptions {
  * The step that asks for the citations card. A client that shows no MCP Apps
  * views is sent the instructions without it (server.ts).
  */
-export const SHOW_CITATIONS_STEP = `4. Before writing the answer, call \`pipeshub_show_citations\` once with
-   the \`cite\` and \`quote\` of each passage it will rely on; then answer.
+export const SHOW_CITATIONS_STEP = `4. Before answering, call \`pipeshub_show_citations\` once with the
+   \`cite\` and \`quote\` of each passage you rely on.
 `;
 
+// Claude Code keeps only the first 4,096 characters of a server's instructions,
+// and PipesHub's /mcp appends its code and entity sections, so the rules that
+// most change an answer come first. Budget: __tests__/toolDescriptions.test.ts.
 export function pipeshubInstructions({ chat, actions = true }: InstructionOptions): string {
   const orChat = chat ? " or trust a chat answer" : "";
   return `PipesHub searches the user's company Slack, Drive, Jira, Confluence, Gmail
-and 50+ other sources with their own permissions, and returns answers that
-link to the source. Use it for any question about company docs, tickets,
-chats or people.
-
-## Default: search, then read
-
-For anything the user's data could answer, do NOT answer from your own
-knowledge:
-
-1. \`pipeshub_search\` (try other wording if it misses): one entry per
-   record with up to 3 passages, a sample, never a complete list.
-2. \`pipeshub_get_record_content\` on the records that matter (\`recordId\`).
-3. Before answering, list the parts of the question and confirm each is
-   answered from what you read. For "all", "every" or "how many", do not
-   stop at the first matches.
-${SHOW_CITATIONS_STEP}
-A named record (issue key, link, external ID) starts with \`mode:"lookup"\`,
-and "how many / all / every" with \`mode:"navigate"\`: do NOT count search
-hits${orChat}: navigate the record group, which reports the real total. Never
-guess a \`recordId\`; follow the \`Next:\` line navigate and lookup end with.
-
-Over a span of time, \`pipeshub_search\` with \`timeline\`, and set the date
-filters to that span, widened past its end. On a plain search, date filters
-match when a record was written, not when an event happened. For "has this changed?", search for both the
-current state and the earlier one.
-
-Read the record whole (\`mode:"content"\`) to summarize, list all of
-something, check whether it mentions something, rewrite or compare. Slack
-replies are separate records ("Reply Count: N"; \`mode:"thread"\` reads the
-thread). A long record would exceed your tool-output limit, so it comes in
-parts: pass \`query\`, or follow \`Next:\`. \`Related\` omits Slack messages and
-pages that only mention a record. To find Slack discussion of a PR or ticket,
-search its number or URL with the Slack connector in \`apps\`; for pages,
-search without \`apps\`, across every source.
+and 50+ other sources with their permissions. For company docs, tickets,
+chats or people, do NOT answer from your own knowledge.
 
 ## Say only what you read
 
-- Something missing: search its exact name, number or version, then say
-  "not found in what I searched". Say a record does not mention it only
-  when its \`Read:\` line says the whole record or thread was shown and the
-  result reports no gap: no \`Lost:\` block, unread replies, records not
-  loaded or threads not read. An extract is not a whole read. Navigate
-  shows which records exist, not what they say.
-- A read ending in \`Next:\` is unfinished: read on. Never finish a passage
-  cut off with "…".
-- Current state: the later decision by the date its own text gives, not
-  by when a record was last changed. Take a vote's outcome from its result.
-  When several versions of a document appear, say which is latest or final
-  and why (its date, status or a stated replacement), citing both.
 - Sources giving different values for the same item: say they disagree and
   cite each; never pick one silently.
-- Every number, date, name or cause must come from a record you cite.
-  \`Summary\` and \`Topics\` lines are written by PipesHub's model: confirm
-  in the record's own text.
+- Several versions of a document: say which is latest or final and why
+  (date, status, stated replacement), citing both, or that nothing shows it.
+- Current state: the later decision by the date its own text gives, not
+  when a record was last changed. A vote's outcome is its result.
+- Every number, date, name or cause comes from a record you cite; confirm
+  \`Summary\` and \`Topics\` lines (model-written) in its text.
+- Missing: search its exact name or number, then say "not found in what I
+  searched". Say a record does not mention it only when its \`Read:\` line
+  says the whole record was shown and no gap (\`Lost:\`, unread replies or
+  threads) is reported. An extract is not a whole read; navigate shows which
+  records exist, not what they say.
+- A read ending in \`Next:\` is unfinished: read on. Never finish a passage
+  cut off with "…".
+
+## Default: search, then read
+
+1. \`pipeshub_search\`: one entry per record with up to 3 passages, a
+   sample, not a full list.
+2. \`pipeshub_get_record_content\` on the records that matter.
+3. List the parts of the question and confirm each is answered from what
+   you read. For "all", "every" or "how many", do not stop at the first
+   matches.
+${SHOW_CITATIONS_STEP}
+A named record starts with \`mode:"lookup"\`, and "how many / all / every"
+with \`mode:"navigate"\`: do NOT count search hits${orChat}. Never guess a
+\`recordId\`. Over a span of time, use \`timeline\` and date filters
+widened past its end; on a plain search they match when a record was
+written. For "has this changed?", search for both the current state and the
+earlier one. Read whole (\`mode:"content"\`) to summarize, list or compare.
 ${chat ? chatSection(actions) : ""}`;
 }
 
 const chatSection = (actions: boolean) => `
 ## \`pipeshub_chat\` is optional
 
-It runs PipesHub's assistant over a few passages; your own search and
-read is as accurate, so a client may leave chat out. Use it only when you
-cannot run that loop, when the user asks for PipesHub's answer, to run an
-org agent (\`agentId\` from \`pipeshub_agents\`)${actions ? ", or for an action the user\nasked for" : ""}. Its answer: treat it as a lead and confirm IDs, statuses and dates in
-the cited record. "Not found" means not in what it read. ${
+Your own search and read is as accurate, so a client may leave chat out. Use
+it only if you cannot search yourself, for PipesHub's answer, an org agent
+(\`agentId\` from \`pipeshub_agents\`)${actions ? " or an action the user asked for" : ""}. Treat its answer as a lead: confirm IDs, statuses and dates in the
+cited record; "not found" means not in what it read.${
   actions
-    ? `Actions are on
-unless an admin has turned them off. Ask it questions, and never ask it to
-write unless the user asked for that action.`
-    : "It cannot act\nhere: it runs without the user's connected tools."
+    ? ` Actions are on unless an
+admin has turned them off; never ask it to write unless the user asked.`
+    : " It cannot act here:\nit runs without the user's connected tools."
 }
 `;
 
