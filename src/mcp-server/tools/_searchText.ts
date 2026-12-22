@@ -108,23 +108,30 @@ function recordLines(r: any, n: number): string[] {
     out.push(`${INDENT}links${found !== undefined ? ` (${links.length} of ${found})` : ""}:`);
     for (const l of links) out.push(`${INDENT}- ${l}`);
   }
+  const context = Array.isArray(r?.context) ? r.context : [];
+  if (context.length > 0) out.push(`${INDENT}record context (about the whole record, not a place in it):`);
+  for (const p of context) out.push(...passageLines(p));
   const passages = Array.isArray(r?.passages) ? r.passages : [];
   const found = num(r?.passagesFound);
   if (found !== undefined || passages.length > 0) {
     out.push(`${INDENT}passages: ${passages.length} shown${found !== undefined ? ` of passagesFound ${found}` : ""}`);
   }
-  for (const p of passages) {
-    const raw = typeof p === "string" ? p : p?.text;
-    const text = typeof raw === "string" ? raw : "";
-    const lines = text.split("\n");
-    out.push(`${INDENT}> ${lines[0] ?? ""}`);
-    for (const line of lines.slice(1)) out.push(line === "" ? "" : PASSAGE_INDENT + line);
-    const where = [
-      num(p?.pageNum) !== undefined ? `page ${p.pageNum}` : undefined,
-      str(p?.cite) && `cite: ${p.cite}`,
-    ].filter(Boolean);
-    if (where.length > 0) out.push(PASSAGE_INDENT + where.join(" · "));
-  }
+  for (const p of passages) out.push(...passageLines(p));
+  return out;
+}
+
+/** One passage: its text quoted, then where it is. */
+function passageLines(p: any): string[] {
+  const raw = typeof p === "string" ? p : p?.text;
+  const text = typeof raw === "string" ? raw : "";
+  const lines = text.split("\n");
+  const out = [`${INDENT}> ${lines[0] ?? ""}`];
+  for (const line of lines.slice(1)) out.push(line === "" ? "" : PASSAGE_INDENT + line);
+  const where = [
+    num(p?.pageNum) !== undefined ? `page ${p.pageNum}` : undefined,
+    str(p?.cite) && `cite: ${p.cite}`,
+  ].filter(Boolean);
+  if (where.length > 0) out.push(PASSAGE_INDENT + where.join(" · "));
   return out;
 }
 
