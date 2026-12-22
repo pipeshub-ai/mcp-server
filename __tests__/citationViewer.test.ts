@@ -376,6 +376,22 @@ describe("pipeshub_show_citations", () => {
     expect((out.content[0] as { text: string }).text).toContain("[1] Roadmap.pptx, slide 3");
   });
 
+  // A whole-file summary passage names no place: its cite and its source line claim no page, row or sheet.
+  test("a passage that names no place is cited as the whole record", async () => {
+    const summary = { recordId: RID, pageNum: [null], blockNum: null, blockType: "record_summary", extension: "xlsx" };
+    const cite = encodeCite(summary)!;
+    expect(cite).toBe(`${RID}....`);
+    expect(decodeCite(cite)).toEqual({ recordId: RID });
+    const book = "<record>\nRecord ID: R\nName: Stock.xlsx\n"
+      + "MIME Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\n\nbody";
+    const out = await tool$pipeshubShowCitations.tool(client([], 200, book), {
+      citations: [{ cite, quote: "This workbook lists stock by lot." }],
+    }, ctx());
+    expect((out.content[0] as { text: string }).text).toMatch(/\[1\] Stock\.xlsx(\n|$| \()/);
+    const data = (out._meta as any)["pipeshub/citations"].citations[0];
+    expect([data.pageNum, data.blockNum, data.sheetNum]).toEqual([undefined, undefined, undefined]);
+  });
+
   test("a citation without a quote is refused by the schema", () => {
     const schema = z.object(tool$pipeshubShowCitations.args);
     expect(schema.safeParse({ citations: [{ cite: `${RID}.1...` }] }).success).toBe(false);
