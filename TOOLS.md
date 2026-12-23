@@ -219,7 +219,7 @@ Show the user the sources of an answer. The agent calls it once, last, after wri
 | `recordId` | string | yes | Record to preview. |
 | `offset` | number | no | Byte offset of the slice. Default 0. |
 
-**Response (`structuredContent`):** `{ mimeType, totalBytes, offset, bytes, nextOffset? }`. `bytes` is base64, at most 512 KB of the file per call. `nextOffset` is present while more of the file remains. Each call asks PipesHub for the record first. The server downloads a file once for all its slices and keeps it for two minutes (200 MB at most across files), per caller credential, so one user's file never answers another's request; it is downloaded again when the record has changed or that first read does not succeed.
+**Response (`structuredContent`):** `{ mimeType, totalBytes, offset, digest, bytes, nextOffset? }`. `bytes` is base64, at most 512 KB of the file per call. `nextOffset` is present while more of the file remains. Each call asks PipesHub for the record first. The server downloads a file once for all its slices and keeps it for two minutes (200 MB at most across files), per caller credential, so one user's file never answers another's request; it is downloaded again when the record has changed. An artifact, a record without a version, and a record whose first read does not succeed are not kept: each slice downloads the file again, so they are previewed up to 16 MB. `digest` is the SHA-256 of the whole file; when it differs between two slices, the file was replaced and the slices do not belong together.
 
 ---
 

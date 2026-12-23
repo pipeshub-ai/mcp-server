@@ -12,6 +12,7 @@ import * as XLSX from "xlsx";
 import * as docx from "docx-preview";
 import DOMPurify from "dompurify";
 import { COLLAPSED_CITATIONS, visibleCitations } from "./collapse.js";
+import { joinSlices } from "./slices.js";
 // The view's sandbox may not allow a worker, so pdf.js runs on the main
 // thread: it uses the worker module found on `globalThis.pdfjsWorker`.
 import * as pdfjsWorker from "pdfjs-dist/build/pdf.worker.mjs";
@@ -187,33 +188,18 @@ function showLoader(c: Citation) {
 function loadFile(recordId: string) {
   let file = files.get(recordId);
   if (!file) {
-    file = (async () => {
-      const parts: Uint8Array[] = [];
-      let offset: number | undefined = 0;
-      let mimeType = "";
-      while (offset !== undefined) {
-        const res = await app.callServerTool({
-          name: "pipeshub_preview_record",
-          arguments: { recordId, offset },
-        });
-        const sc = res.structuredContent as any;
-        if (res.isError || !sc) {
-          const msg = (res.content?.[0] as any)?.text;
-          throw new Error(msg || "Could not load the record.");
-        }
-        parts.push(Uint8Array.from(atob(sc.bytes), (ch) => ch.charCodeAt(0)));
-        mimeType = sc.mimeType;
-        offset = sc.nextOffset;
-        onLoadProgress?.(recordId, offset ?? sc.totalBytes, sc.totalBytes);
+    file = joinSlices(async (offset) => {
+      const res = await app.callServerTool({
+        name: "pipeshub_preview_record",
+        arguments: { recordId, offset },
+      });
+      const sc = res.structuredContent as any;
+      if (res.isError || !sc) {
+        const msg = (res.content?.[0] as any)?.text;
+        throw new Error(msg || "Could not load the record.");
       }
-      const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      let at = 0;
-      for (const p of parts) {
-        bytes.set(p, at);
-        at += p.length;
-      }
-      return { bytes, mimeType };
-    })();
+      return sc;
+    }, (received, total) => onLoadProgress?.(recordId, received, total));
     files.set(recordId, file);
     file.catch(() => files.delete(recordId));
   }

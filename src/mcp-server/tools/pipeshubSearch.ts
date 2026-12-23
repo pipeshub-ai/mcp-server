@@ -398,7 +398,8 @@ async function allReadable(
   const answers = await Promise.all(records.map(async ({ recordId }) => {
     const result = await knowledgeBaseGetRecord(client, recordId, { fetchOptions: { signal } });
     if (!result.ok) return false;
-    await result.value.body?.cancel();
+    // A body that broke off cannot be cancelled; the status is known already.
+    await result.value.body?.cancel().catch(() => {});
     return result.value.ok;
   }));
   return answers.every(Boolean);

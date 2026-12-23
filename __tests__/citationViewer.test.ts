@@ -18,9 +18,11 @@ import {
   FILE_CACHE_MAX_BYTES,
   PREVIEW_CHUNK_BYTES,
   tool$pipeshubPreviewRecord,
+  UNKEPT_MAX_BYTES,
 } from "../src/mcp-server/tools/pipeshubPreviewRecord.js";
 import { tool$pipeshubShowCitations } from "../src/mcp-server/tools/pipeshubShowCitations.js";
 import { visibleCitations } from "../src/mcp-app/collapse.js";
+import { joinSlices } from "../src/mcp-app/slices.js";
 
 // The citation viewer is the MCP Apps view a host such as Claude shows after
 // an answer: the model calls `pipeshub_show_citations` with the cite codes of
@@ -451,17 +453,21 @@ describe("pipeshub_show_citations", () => {
   });
 });
 
+/** A body whose connection was lost: cancelling it fails too. */
+const brokenBody = () => new ReadableStream({ start: (c) => c.error(new Error("connection lost")) });
+
 describe("pipeshub_preview_record", () => {
   const ctx = () => ({ signal: new AbortController().signal }) as never;
   beforeEach(() => clearPreviewCache());
 
-  type Backend = { file: BodyInit; status: number; readStatus?: number; record: Record<string, unknown>; downloads: number };
+  type Backend = { file: BodyInit; status: number; readStatus?: number; readBroken?: boolean; record: Record<string, unknown>; downloads: number };
 
   /** A client of `backend`, which a test may change between calls; `token` is the caller's credential. */
   function clientOf(backend: Backend, token = "t", headers: Record<string, string> = {}) {
     const fetcher = async (input: RequestInfo | URL) => {
       const path = new URL((input as Request).url).pathname;
       if (path === "/api/v1/knowledgeBase/record/r1") {
+        if (backend.readBroken) return new Response(brokenBody(), { status: 503 });
         const status = backend.readStatus ?? backend.status;
         return Response.json(status === 200 ? { record: backend.record } : { error: "refused" }, { status });
       }
@@ -575,6 +581,33 @@ describe("pipeshub_preview_record", () => {
     expect(backend.downloads).toBe(2);
   });
 
+  test("a file replaced between two slices fails the load instead of joining two versions", async () => {
+    const size = PREVIEW_CHUNK_BYTES + 10;
+    const backend = backendOf(new Uint8Array(size).fill(1));
+    const core = clientOf(backend);
+    const load = (replace: boolean) => joinSlices(async (offset) => {
+      const slice = (await preview(core, offset)).structuredContent as any;
+      if (replace) Object.assign(backend, { file: new Uint8Array(size).fill(2), record: { updatedAtTimestamp: 2 } });
+      return slice;
+    });
+    await expect(load(true)).rejects.toThrow("changed while it was loading");
+    expect((await load(false)).bytes).toEqual(new Uint8Array(size).fill(2));
+  });
+
+  test("a file that cannot be kept is previewed only up to the smaller limit", async () => {
+    const headers = { "content-length": String(UNKEPT_MAX_BYTES + 1) };
+    const backend = backendOf(new Uint8Array([1]));
+    expect((await preview(clientOf(backend, "t", headers))).isError).toBeUndefined();
+    backend.record = { recordType: "ARTIFACT", updatedAtTimestamp: 1 };
+    const out = await preview(clientOf(backend, "t", headers));
+    expect((out.content[0] as { text: string }).text).toContain("too large to preview");
+  });
+
+  test("a record read whose body broke off still leaves the answer to the file's own route", async () => {
+    const backend = { ...backendOf(new Uint8Array([1])), readBroken: true };
+    expect((await preview(clientOf(backend))).structuredContent).toMatchObject({ totalBytes: 1 });
+  });
+
   test("returns a large file in slices that join back into the file", async () => {
     const file = Uint8Array.from({ length: PREVIEW_CHUNK_BYTES + 10 }, (_, i) => i % 251);
     const core = client(file);
@@ -593,7 +626,9 @@ describe("pipeshub_preview_record", () => {
 
   test("an offset past the end returns an empty last slice", async () => {
     const out = await tool$pipeshubPreviewRecord.tool(client(new Uint8Array(4)), { recordId: "r1", offset: 99 }, ctx());
-    expect(out.structuredContent).toEqual({ mimeType: "application/pdf", totalBytes: 4, offset: 4, bytes: "" });
+    expect(out.structuredContent).toEqual({
+      mimeType: "application/pdf", totalBytes: 4, offset: 4, bytes: "", digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
   });
 
   test("a refused record is an error, not an empty file", async () => {

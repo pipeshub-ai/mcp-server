@@ -18,7 +18,7 @@ const args = {
   ),
 };
 
-type StoredFile = { bytes: Uint8Array; mimeType: string };
+type StoredFile = { bytes: Uint8Array; mimeType: string; digest: string };
 
 /**
  * Files fetched for a preview, kept briefly so the slices of one file come
@@ -35,6 +35,8 @@ const fileCache = new Map<
 export const FILE_CACHE_TTL_MS = 2 * 60_000;
 /** Bytes all cached files may hold together; the oldest go first. */
 export const FILE_CACHE_MAX_BYTES = 200 * 1024 * 1024;
+/** Largest file previewed when it cannot be kept, so every slice downloads it again. */
+export const UNKEPT_MAX_BYTES = 16 * 1024 * 1024;
 
 /**
  * Who is asking and for what: the bearer token's digest, the server, the
@@ -60,7 +62,12 @@ function evict(now: number) {
   }
 }
 
-async function download(client: PipeshubCore, recordId: string, signal: AbortSignal): Promise<StoredFile> {
+async function download(
+  client: PipeshubCore,
+  recordId: string,
+  signal: AbortSignal,
+  maxBytes = FILE_CACHE_MAX_BYTES,
+): Promise<StoredFile> {
   const [result] = await recordsStreamRecordBuffer(client, { recordId }, {
     fetchOptions: { signal },
   }).$inspect();
@@ -70,15 +77,16 @@ async function download(client: PipeshubCore, recordId: string, signal: AbortSig
   // A file the cache cannot hold would be evicted at once and downloaded
   // again for every slice, so it is refused; the viewer shows the quote.
   const tooLarge = new Error("The file is too large to preview here. Open it in PipesHub.");
-  if (Number(response.headers.get("content-length")) > FILE_CACHE_MAX_BYTES) {
+  if (Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     throw tooLarge;
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > FILE_CACHE_MAX_BYTES) throw tooLarge;
+  if (bytes.length > maxBytes) throw tooLarge;
   return {
     bytes,
     mimeType: (response.headers.get("content-type") ?? "").split(";")[0] ?? "",
+    digest: createHash("sha256").update(bytes).digest("hex"),
   };
 }
 
@@ -96,7 +104,8 @@ async function currentRevision(
   const result = await knowledgeBaseGetRecord(client, recordId, { fetchOptions: { signal } });
   if (!result.ok) return undefined;
   if (!result.value.ok) {
-    await result.value.body?.cancel();
+    // A body that broke off cannot be cancelled; the answer is still "no".
+    await result.value.body?.cancel().catch(() => {});
     return undefined;
   }
   const body: any = await result.value.json().catch(() => undefined);
@@ -123,7 +132,7 @@ export async function previewFile(
   const hit = fileCache.get(key);
   if (hit && hit.revision === revision) return hit.file;
   fileCache.delete(key);
-  if (revision === undefined) return download(client, recordId, signal);
+  if (revision === undefined) return download(client, recordId, signal, UNKEPT_MAX_BYTES);
   // The first slice's request may be cancelled; the download must not be
   // tied to it, or the next slice would find a failed entry.
   const file = download(client, recordId, AbortSignal.timeout(FILE_CACHE_TTL_MS));
@@ -181,6 +190,7 @@ export const tool$pipeshubPreviewRecord: ToolDefinition<typeof args> = {
         mimeType: stored.mimeType,
         totalBytes: file.length,
         offset,
+        digest: stored.digest,
         bytes: await valueToBase64(slice) ?? "",
         ...(nextOffset < file.length ? { nextOffset } : {}),
       },
