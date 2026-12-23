@@ -426,7 +426,8 @@ Before answering, check each part of the question against what you read.
 
 Returns text, one numbered entry per record, best first: name,
 \`recordId\`, type, source dates, \`parent\`, \`webUrl\`, a ticket's or PR's
-\`status\`, linked records (\`links\`), up to 3 passages (\`> \`) of
+\`status\`, header details (such as a document's status or version),
+linked records (\`links\`), up to 3 passages (\`> \`) of
 \`passagesFound\`; a timeline, 1 passage and each period's best records
 first. Stays under 20,000 characters (timeline: 12,000); if cut, call
 again with \`offset\` set to \`nextOffset\`.`,
