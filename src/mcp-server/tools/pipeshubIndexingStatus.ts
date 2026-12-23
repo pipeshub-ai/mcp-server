@@ -9,7 +9,7 @@ import { PipeshubCore } from "../../core.js";
 import { connectorGetConnectorStats } from "../../funcs/connectorGetConnectorStats.js";
 import { connectorGetInstance, knowledgeHubCollectionRecords } from "../../funcs/knowledgeBaseWrite.js";
 import { ToolDefinition } from "../tools.js";
-import { errorResult, httpErrorResult, jsonResult, readJson } from "./_helpers.js";
+import { countsWithheld, errorResult, httpErrorResult, jsonResult, readJson } from "./_helpers.js";
 
 /** Records still in flight, or failed, that the answer names. */
 const MAX_LISTED = 25;
@@ -57,14 +57,22 @@ async function listRecords(
 
 type Stats = { total: number; byStatus: Record<string, number> };
 
-/** `GET /connectors/{id}/stats`: the same counts the source's settings page shows. */
+/**
+ * `GET /connectors/{id}/stats`: the same counts the source's settings page shows.
+ * `stats: null` when the route withholds them (a 403 `countsWithheld` reads:
+ * counts are for the source's managers only).
+ */
 async function sourceStats(
   client: PipeshubCore,
   id: string,
   signal: AbortSignal,
-): Promise<{ ok: true; stats: Stats } | { ok: false; result: CallToolResult }> {
+): Promise<{ ok: true; stats: Stats | null } | { ok: false; result: CallToolResult }> {
   const r = await connectorGetConnectorStats(client, { connectorId: id }, { fetchOptions: { signal } });
   if (!r.ok) return { ok: false, result: errorResult(`Indexing status: ${r.error.message}`) };
+  if (await countsWithheld(r.value)) {
+    await r.value.body?.cancel();
+    return { ok: true, stats: null };
+  }
   const body = await readJson<{ data?: { stats?: { total?: number; indexingStatus?: Record<string, number> } } }>(
     r.value,
     "Indexing status",
@@ -74,6 +82,11 @@ async function sourceStats(
   if (typeof stats?.total !== "number") return { ok: false, result: errorResult("Indexing status: the response carried no counts.") };
   return { ok: true, stats: { total: stats.total, byStatus: stats.indexingStatus ?? {} } };
 }
+
+/** Said when the stats route withholds the counts from this caller. */
+export const COUNTS_WITHHELD_NOTE =
+  "Record counts are shown to the source's managers only, so total, pendingCount and failedCount are left out. "
+  + "`pending` and `failed` list the records you can open (25 at most each).";
 
 /** A connector in these states may store more records (a crawl writes pages in batches). */
 const RUNNING = new Set(["QUEUED", "SYNCING", "FULL_SYNCING"]);
@@ -112,7 +125,8 @@ export const tool$pipeshubIndexingStatus: ToolDefinition<typeof args> = {
 finds only COMPLETED documents. Returns \`{ done, total, pendingCount,
 failedCount, pending, failed }\`; tell the user about \`failed\` entries (FAILED,
 FILE_TYPE_NOT_SUPPORTED, EMPTY, ENABLE_MULTIMODAL_MODELS, with a \`reason\`).
-AUTO_INDEX_OFF and SKIPPED count in \`total\` only.`,
+AUTO_INDEX_OFF and SKIPPED count in \`total\` only. Only the source's
+managers get counts; others get \`note\` instead.`,
   scopes: ["read"],
   annotations: {
     title: "Check a PipesHub collection's indexing progress",
@@ -133,6 +147,16 @@ AUTO_INDEX_OFF and SKIPPED count in \`total\` only.`,
     if (!stats.ok) return stats.result;
     if (!pending.ok) return pending.result;
     if (!failed.ok) return failed.result;
+    if (stats.stats === null) {
+      // No counts for this caller: answer from the records they can open alone.
+      return jsonResult({
+        done: pending.records.length === 0 && !syncing,
+        ...(syncing ? { syncing: true } : {}),
+        pending: pending.records,
+        failed: failed.records,
+        note: COUNTS_WITHHELD_NOTE,
+      });
+    }
     const { total, byStatus } = stats.stats;
     const pendingCount = sum(byStatus, PENDING);
     return jsonResult({

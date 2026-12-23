@@ -1007,6 +1007,27 @@ export function sourceCoverage(body: unknown): SourceCoverage | undefined {
   return { indexed, total, notIndexed };
 }
 
+/** The codes a `GET /connectors/{id}/stats` 403 carries when it withholds the counts from a caller who may open the source. */
+export const COUNTS_WITHHELD_CODES: ReadonlySet<string> = new Set(["MANAGERS_ONLY", "OUTSIDE_APP_LIMIT"]);
+
+/**
+ * Whether a `GET /connectors/{id}/stats` answer withholds the counts: a 403 whose
+ * `error.reasonCode` is `MANAGERS_ONLY` (the counts take in every record of the
+ * source, so only its managers see them) or `OUTSIDE_APP_LIMIT` (a connected
+ * app's limit does not name the whole source). Reads a clone: the body stays
+ * readable.
+ */
+export async function countsWithheld(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
+  try {
+    const body = (await response.clone().json()) as { error?: { reasonCode?: unknown } };
+    const code = body?.error?.reasonCode;
+    return typeof code === "string" && COUNTS_WITHHELD_CODES.has(code);
+  } catch {
+    return false;
+  }
+}
+
 /** Sources whose coverage is fetched in one call; the rest go without. */
 export const COVERAGE_SOURCE_LIMIT = 100;
 const COVERAGE_CONCURRENCY = 6;
@@ -1028,9 +1049,10 @@ export async function listSourceCoverage(
   const coverage = new Map<string, SourceCoverage>();
   // 404 is how the stats route answers a connector the caller can list but
   // not open (team connectors are listed for everyone, their counts only for
-  // the creator or an admin); 403 is a collection role below READER. Neither
-  // is a scope problem: listing the sources already needed kb:read, and the
-  // stats route accepts kb:read or connector:read.
+  // the creator or an admin); 403 is a collection role below READER, or
+  // counts withheld from a caller who opens the source (`countsWithheld`).
+  // Neither is a scope problem: listing the sources already needed kb:read,
+  // and the stats route accepts kb:read or connector:read.
   let denied = 0;
   let unreadable = 0;
 
