@@ -1,11 +1,11 @@
 /*
- * Hand-written: the knowledge-base and connector calls the write tools need. Speakeasy no
+ * Hand-written: the knowledge-base and connector calls the hand-written tools need. Speakeasy no
  * longer generates this package, so these share one request path instead of
  * copying a generated func per endpoint.
  */
 
 import { PipeshubCore } from "../core.js";
-import { encodeFormQuery } from "../lib/encodings.js";
+import { encodeFormQuery, encodeSimple } from "../lib/encodings.js";
 import { RequestOptions } from "../lib/sdks.js";
 import { extractSecurity, resolveGlobalSecurity } from "../lib/security.js";
 import { pathToFunc } from "../lib/url.js";
@@ -96,6 +96,26 @@ export function knowledgeBaseCreate(
     body: JSON.stringify({ kbName }),
     json: true,
   }, options);
+}
+
+/**
+ * `GET /knowledgeBase/record/{recordId}` → `{ record: { recordType, updatedAtTimestamp, … } }`:
+ * the record's details, without its content. The header asks for the refusals
+ * the content route gives as well, such as a source that is turned off.
+ */
+export function knowledgeBaseGetRecord(
+  client$: PipeshubCore,
+  recordId: string,
+  options?: RequestOptions,
+): Promise<SendResult> {
+  return send(client$, {
+    operationID: "getRecordById",
+    oAuth2Scopes: ["kb:read"],
+    method: "GET",
+    path: pathToFunc("/knowledgeBase/record/{recordId}")({
+      recordId: encodeSimple("recordId", recordId, { explode: false, charEncoding: "percent" }),
+    }),
+  }, { ...options, headers: { "X-Record-Content-Open": "1" } });
 }
 
 /** `name` may be a `/`-separated path; the collection stores the file in those folders. */

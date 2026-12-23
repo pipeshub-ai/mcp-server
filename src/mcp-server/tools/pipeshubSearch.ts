@@ -1,6 +1,8 @@
 
 import * as z from "zod";
 import { SHOW_CITATIONS_HINT } from "../cite.js";
+import { PipeshubCore } from "../../core.js";
+import { knowledgeBaseGetRecord } from "../../funcs/knowledgeBaseWrite.js";
 import { semanticSearchSearchWithDates } from "../../funcs/semanticSearchSearchWithDates.js";
 import { SemanticSearchDateBounds } from "../../models/semanticsearchwithdatesrequest.js";
 import { ToolDefinition } from "../tools.js";
@@ -384,6 +386,24 @@ const outputSchema = {
   notes: z.array(z.string()).optional(),
 };
 
+/**
+ * Whether the server still gives this caller every one of `records`. A token
+ * that may search but not read records gets `false`: the search runs again.
+ */
+async function allReadable(
+  client: PipeshubCore,
+  records: SearchRecordEntry[],
+  signal: AbortSignal,
+): Promise<boolean> {
+  const answers = await Promise.all(records.map(async ({ recordId }) => {
+    const result = await knowledgeBaseGetRecord(client, recordId, { fetchOptions: { signal } });
+    if (!result.ok) return false;
+    await result.value.body?.cancel();
+    return result.value.ok;
+  }));
+  return answers.every(Boolean);
+}
+
 export const tool$pipeshubSearch: ToolDefinition<typeof args> = {
   name: "pipeshub_search",
   description:
@@ -465,6 +485,14 @@ again with \`offset\` set to \`nextOffset\`.`,
     });
     const pagingNotes: string[] = [];
     let search = offset > 0 ? recallSearch(key) : undefined;
+    // Without the envelope's share this holds every record the page can show.
+    if (search && !(await allReadable(
+      client,
+      pageSearchRecords(search.entries, offset).records,
+      ctx.signal,
+    ))) {
+      search = undefined;
+    }
     if (offset > 0 && !search) {
       pagingNotes.push(
         "The earlier page's results were no longer held, so the search ran "

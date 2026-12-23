@@ -455,11 +455,22 @@ describe("pipeshub_preview_record", () => {
   const ctx = () => ({ signal: new AbortController().signal }) as never;
   beforeEach(() => clearPreviewCache());
 
-  /** A backend serving `file`, counting downloads; `token` is the caller's credential. */
-  function client(file: Uint8Array, status = 200, token = "t", downloads = { n: 0 }) {
-    const fetcher = async () => {
-      downloads.n++;
-      return new Response(file, { status, headers: { "content-type": "application/pdf" } });
+  type Backend = { file: BodyInit; status: number; readStatus?: number; record: Record<string, unknown>; downloads: number };
+
+  /** A client of `backend`, which a test may change between calls; `token` is the caller's credential. */
+  function clientOf(backend: Backend, token = "t", headers: Record<string, string> = {}) {
+    const fetcher = async (input: RequestInfo | URL) => {
+      const path = new URL((input as Request).url).pathname;
+      if (path === "/api/v1/knowledgeBase/record/r1") {
+        const status = backend.readStatus ?? backend.status;
+        return Response.json(status === 200 ? { record: backend.record } : { error: "refused" }, { status });
+      }
+      expect(path).toBe("/api/v1/knowledgeBase/stream/record/r1");
+      backend.downloads++;
+      return new Response(backend.file, {
+        status: backend.status,
+        headers: { "content-type": "application/pdf", ...headers },
+      });
     };
     return new PipeshubCore({
       serverURL: "http://pipeshub.test/api/v1",
@@ -467,11 +478,16 @@ describe("pipeshub_preview_record", () => {
       httpClient: new HTTPClient({ fetcher }),
     });
   }
+  const backendOf = (file: BodyInit, status = 200): Backend =>
+    ({ file, status, record: { recordType: "FILE", updatedAtTimestamp: 1 }, downloads: 0 });
+  const client = (file: Uint8Array, status = 200) => clientOf(backendOf(file, status));
+  const preview = (core: PipeshubCore, offset = 0) =>
+    tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset }, ctx());
 
   test("all the slices of one file come from one download", async () => {
     const file = new Uint8Array(PREVIEW_CHUNK_BYTES * 3 + 1);
-    const downloads = { n: 0 };
-    const core = client(file, 200, "t", downloads);
+    const backend = backendOf(file);
+    const core = clientOf(backend);
     let offset: number | undefined = 0;
     let slices = 0;
     while (offset !== undefined) {
@@ -479,32 +495,84 @@ describe("pipeshub_preview_record", () => {
       offset = (out.structuredContent as any).nextOffset;
       slices++;
     }
-    expect({ slices, downloads: downloads.n }).toEqual({ slices: 4, downloads: 1 });
+    expect({ slices, downloads: backend.downloads }).toEqual({ slices: 4, downloads: 1 });
   });
 
   test("a file larger than the cache can hold is refused before its body is read", async () => {
     // A body that never ends: reading it would hang the test.
     const body = new ReadableStream({ pull: () => new Promise<void>(() => {}) });
-    const fetcher = async () => new Response(body, {
-      headers: { "content-type": "application/pdf", "content-length": String(FILE_CACHE_MAX_BYTES + 1) },
-    });
-    const core = new PipeshubCore({
-      serverURL: "http://pipeshub.test/api/v1",
-      security: { bearerAuth: "t" },
-      httpClient: new HTTPClient({ fetcher }),
-    });
+    const core = clientOf(backendOf(body), "t", { "content-length": String(FILE_CACHE_MAX_BYTES + 1) });
     const out = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0 }, ctx());
     expect(out.isError).toBe(true);
     expect((out.content[0] as { text: string }).text).toContain("too large to preview");
   });
 
   test("one user's cached file never answers another user", async () => {
-    const mine = { n: 0 };
-    const theirs = { n: 0 };
-    await tool$pipeshubPreviewRecord.tool(client(new Uint8Array([1]), 200, "alice", mine), { recordId: "r1", offset: 0 }, ctx());
-    const out = await tool$pipeshubPreviewRecord.tool(client(new Uint8Array([2, 2]), 200, "bob", theirs), { recordId: "r1", offset: 0 }, ctx());
+    const mine = backendOf(new Uint8Array([1]));
+    const theirs = backendOf(new Uint8Array([2, 2]));
+    await preview(clientOf(mine, "alice"));
+    const out = await preview(clientOf(theirs, "bob"));
     expect((out.structuredContent as any).totalBytes).toBe(2);
-    expect({ mine: mine.n, theirs: theirs.n }).toEqual({ mine: 1, theirs: 1 });
+    expect({ mine: mine.downloads, theirs: theirs.downloads }).toEqual({ mine: 1, theirs: 1 });
+  });
+
+  test.each([
+    ["the caller's access ended", 403],
+    ["the record was deleted", 404],
+    ["the server fails", 500],
+  ])("once %s, a call answers as if nothing had been downloaded before", async (_, status) => {
+    const backend = backendOf(new Uint8Array([1]));
+    const core = clientOf(backend);
+    expect((await preview(core)).isError).toBeUndefined();
+
+    backend.status = status;
+    const again = await preview(core);
+    clearPreviewCache();
+    expect(again).toEqual(await preview(core));
+    expect(again.isError).toBe(true);
+  });
+
+  test("a file refused once is downloaded again when the record can be read again", async () => {
+    const backend = backendOf(new Uint8Array([1]));
+    const core = clientOf(backend);
+    await preview(core);
+    backend.status = 404;
+    await preview(core);
+    backend.status = 200;
+    await preview(core);
+    expect(backend.downloads).toBe(3);
+  });
+
+  test("when only the record read fails, the file comes from the server, not from an earlier call", async () => {
+    const backend = backendOf(new Uint8Array([1]));
+    const core = clientOf(backend);
+    await preview(core);
+    Object.assign(backend, { readStatus: 503, file: new Uint8Array([2, 2]) });
+    expect((await preview(core)).structuredContent).toMatchObject({ totalBytes: 2 });
+  });
+
+  test.each([
+    ["update time", { updatedAtTimestamp: 2 }],
+    ["revision", { externalRevisionId: "b" }],
+  ])("a replaced file is served once the record's %s changes", async (_, change) => {
+    const backend = backendOf(new Uint8Array([1]));
+    backend.record["externalRevisionId"] = "a";
+    const core = clientOf(backend);
+    await preview(core);
+    backend.file = new Uint8Array([2, 2]);
+    Object.assign(backend.record, change);
+    expect((await preview(core)).structuredContent).toMatchObject({ totalBytes: 2 });
+  });
+
+  test.each([
+    ["names no version", { recordType: "FILE" }],
+    ["is an artifact", { recordType: "ARTIFACT", updatedAtTimestamp: 1 }],
+  ])("a record that %s is downloaded on every call", async (_, record) => {
+    const backend = { ...backendOf(new Uint8Array([1])), record };
+    const core = clientOf(backend);
+    await preview(core);
+    await preview(core);
+    expect(backend.downloads).toBe(2);
   });
 
   test("returns a large file in slices that join back into the file", async () => {

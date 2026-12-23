@@ -62,6 +62,8 @@ function client(searchResponse: unknown) {
   const sent: any[] = [];
   const fetcher = async (input: RequestInfo | URL) => {
     const req = input as Request;
+    // A later page asks for each of its records first.
+    if (req.url.includes("/knowledgeBase/record/")) return Response.json({});
     sent.push(JSON.parse(await req.text()));
     return Response.json({ searchId: "s1", searchResponse });
   };
