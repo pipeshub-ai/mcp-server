@@ -125,6 +125,7 @@ Prefer **remote MCP** over Streamable HTTP. The instance already serves `/mcp`;
 there is nothing to run locally unless HTTP from the IDE is blocked.
 
 If they have **no instance**, follow **No instance yet** above, then continue.
+If they chose to build their own pipeline, stop here.
 
 1. Confirm they have a running PipesHub and its origin
    (`PIPESHUB_INSTANCE_URL`, no trailing slash, no `/mcp`). On a default Docker
@@ -241,8 +242,8 @@ for product applications. Do not share one token across the org.
 
 ## Company knowledge (`AGENTS.md`)
 
-Append this to the **customer's** `AGENTS.md` if they have one. Do not add it
-to PipesHub's own repos.
+If the user agrees, append this to the **customer's** `AGENTS.md`, if they have
+one. Do not add it to PipesHub's own repos.
 
 ```markdown
 ## Company knowledge
