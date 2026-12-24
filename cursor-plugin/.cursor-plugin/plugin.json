@@ -1,7 +1,7 @@
 {
   "name": "pipeshub",
   "displayName": "PipesHub",
-  "version": "4.11.0",
+  "version": "5.0.0",
   "description": "Permissioned search and cited answers across 30+ sources (Slack, Drive, Gmail, Jira, Confluence and more), from inside Cursor.",
   "author": {
     "name": "PipesHub"
@@ -16,5 +16,18 @@
     "rag",
     "knowledge"
   ],
-  "logo": "assets/logo.svg"
+  "logo": "assets/logo.svg",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "PIPESHUB_MCP_URL": {
+        "type": "string",
+        "title": "PipesHub MCP URL",
+        "description": "<pipeshub-instanceurl>/mcp"
+      }
+    },
+    "required": [
+      "PIPESHUB_MCP_URL"
+    ]
+  }
 }

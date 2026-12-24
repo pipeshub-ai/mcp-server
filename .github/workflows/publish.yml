@@ -19,7 +19,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # npm's trusted publishing needs Node 22.14 or later.
+          node-version: 22
           registry-url: https://registry.npmjs.org
 
       - run: npm ci
@@ -41,9 +42,22 @@ jobs:
       - name: Validate server.json
         run: bash scripts/validate-server-json.sh
 
+      # Trusted publishing: npm takes this run's GitHub identity (id-token above)
+      # in place of a token, so there is no secret to expire. It needs npm 11.5.1
+      # or later, and Node 22 ships npm 10. The package's Trusted Publisher on
+      # npmjs.com must name this repository and this file, publish.yml: renaming
+      # the file breaks publishing until that setting is changed too. It must
+      # also allow the action "npm publish": a new Trusted Publisher allows
+      # only staged publishing unless that is ticked, and this step is refused.
+      - run: npm install -g npm@^11.5.1
+
       - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # When npm refuses the run's identity it says why only in its debug log,
+      # then falls back to setup-node's placeholder token and reports a bare 404.
+      - name: Show why npm refused trusted publishing
+        if: failure()
+        run: grep -hi ' oidc ' ~/.npm/_logs/*-debug-*.log || echo "no oidc lines in npm's debug log"
 
       - name: Read version from package.json
         id: version

@@ -1,6 +1,6 @@
 # PipesHub MCP Tools
 
-Reference for the tools exposed by the PipesHub MCP server. These tools let an AI client (Cursor, Claude Code, Gemini CLI, Claude.ai, LibreChat, etc.) talk to PipesHub — search and chat over the org's indexed documents, look up people and groups, and download files.
+Reference for the tools exposed by the PipesHub MCP server. These tools let an AI client (Cursor, Claude Code, Gemini CLI, Claude.ai, LibreChat, etc.) talk to PipesHub — search and chat over the org's indexed documents, look up people and teams, and download files.
 
 The server exposes hand-written tools that cover the common PipesHub workflows. Each one wraps several lower-level API calls so the LLM gets a single, well-shaped response.
 
@@ -77,7 +77,7 @@ A record with no source date is left out whenever a bound on that date is set. A
 
 **Outside your dates.** A newer PipesHub server also runs a search that has date bounds once without them, with the same filters and permissions, and returns its best matches written outside the bounds apart from the results: release notes, a retrospective or a weekly summary written after the period asked about. The tool passes them on as `outsideDates`, on the first page: a `note` and up to 5 records, each with its `recordId`, `recordName`, `recordType`, `webUrl`, `createdAt`, `status` and best passage, within 3,000 characters (`recordsFound` when more were found). `records` stays exactly what the bounds allow. A server older than this, or one whose `DATE_FILTER_SAFETY_NET` setting is `false`, sends none.
 
-**Response:** plain text for an agent, JSON for a program. An agent gets one text block: a first line with `totalRecords` (and whether the list is best first or, on a timeline page, oldest first), then one numbered entry per record, its fields on short labelled lines under it and its passages as quoted blocks (`> `), then `outsideDates`, `nextOffset` and `notes` when present. Nothing in the JSON is left out, and a field that should be one line is kept to one line. JSON costs a model more tokens for the same content (escaped line breaks and quotes, field names repeated per record). A request carrying `x-pipeshub-request-id` (every `pipeshub` CLI release sends it) or `x-pipeshub-result-format: json` gets the result as JSON instead. A program that runs the server over stdio, where there are no headers, sets `PIPESHUB_MCP_RESULT_FORMAT=json` on the server (or passes `--env PIPESHUB_MCP_RESULT_FORMAT=json` to `start`); any value other than `text` or `json` stops the server with an error. The fields, by their JSON names: `records[]`, one entry per record, best match first: `recordId`, `recordName`, `recordType`, `connector`, `webUrl`, the source's `createdAt` / `updatedAt` (`YYYY-MM-DD`; `updatedAt` left out when it is the same day), `parent` (the channel, space, project or PR it sits in, by name), `status` (a ticket's or pull request's state with its merge, close, resolution or due date, assignee and priority, e.g. `Merged 2026-09-25 by alice`), `links` (up to 3 records it names or is named by, one line each with type, name, status and recordId; `linksFound` when more exist), `score` (to 2 decimal places), `passagesFound` (how many passages the search found in it) and up to 3 `passages` (each with its `text`, `pageNum` when known, and a `cite` to pass to `pipeshub_show_citations`). Also `totalRecords`, `outsideDates` (see above) when a dated search found matches outside its dates, and `notes[]` when the tool moved a scoping id to the right list, could not check the ids, or cut the list.
+**Response:** plain text for an agent, JSON for a program. An agent gets one text block: a first line with `totalRecords` (and whether the list is best first or, on a timeline page, oldest first), then one numbered entry per record, its fields on short labelled lines under it and its passages as quoted blocks (`> `), then `outsideDates`, `nextOffset` and `notes` when present. Nothing in the JSON is left out, and a field that should be one line is kept to one line. JSON costs a model more tokens for the same content (escaped line breaks and quotes, field names repeated per record). A request carrying `x-pipeshub-request-id` (every `pipeshub` CLI release sends it) or `x-pipeshub-result-format: json` gets the result as JSON instead. A program that runs the server over stdio, where there are no headers, sets `PIPESHUB_MCP_RESULT_FORMAT=json` on the server (or passes `--env PIPESHUB_MCP_RESULT_FORMAT=json` to `start`); any value other than `text` or `json` stops the server with an error. The fields, by their JSON names: `records[]`, one entry per record, best match first: `recordId`, `recordName`, `recordType`, `connector`, `webUrl`, the source's `createdAt` / `updatedAt` (`YYYY-MM-DD`; `updatedAt` left out when it is the same day), `parent` (the channel, space, project or PR it sits in, by name), `status` (a ticket's or pull request's state with its merge, close, resolution or due date, assignee and priority, e.g. `Merged 2026-09-25 by alice`), `links` (up to 3 records it names or is named by, one line each with type, name, status and recordId; `linksFound` when more exist), `score` (to 2 decimal places), `passagesFound` (how many passages the search found in it) and up to 3 `passages` (each with its `text`, `pageNum` when known, and a `cite` to pass to `pipeshub_show_citations`). Also `totalRecords`, `outsideDates` (see above) when a dated search found matches outside its dates, and `notes[]` when the tool moved a scoping id to the right list, could not check the ids, or cut the list, and when the server says the search did not run in full (`searchIncomplete`: part of its index failed, ran out of time or hit a cap): then an empty list is not "nothing matches".
 
 A result stays under 20,000 characters, and a timeline page under 12,000. When records were left out to fit, `nextOffset` is set and the last note says so; call again with the same arguments and `offset: nextOffset`. That page comes from the same results, held briefly for the same caller, not from a new search. If they are no longer held, the search runs again and a note says the ranking may differ.
 
@@ -146,24 +146,23 @@ Pass `depth: 2` or `3` to see several levels in one call — an epic's stories *
 
 ### `pipeshub_directory`
 
-Look up people, groups, and teams in PipesHub. One tool with five `action`s. Not for documents or files — that is `pipeshub_search`.
+Look up people and teams in PipesHub. One tool with four `action`s. Not for documents or files — that is `pipeshub_search`.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `action` | enum | yes | One of `whoami`, `list_users`, `get_user`, `list_groups`, `list_my_teams`. |
+| `action` | enum | yes | One of `whoami`, `list_users`, `get_user`, `list_my_teams`. |
 | `userId` | string | conditional | Required when `action` is `get_user`. 24-char ObjectId. From `whoami` or a `list_users` hit. |
 | `page` | number | no | 1-based page for `list_*`. Omit for page 1. |
 | `limit` | number (1–100) | no | Items per page for `list_*`. Omit for the per-action SDK default. |
-| `search` | string | no | Substring match on `list_users` (name / email), `list_groups` (name), and `list_my_teams` (name). |
+| `search` | string | no | Substring match on `list_users` (name / email) and `list_my_teams` (name). |
 
 **Actions:**
 - `whoami` — the authenticated user's identity. Errors if the credential is expired or revoked. No other args.
 - `list_users` — paginated list of org users.
 - `get_user` — full profile for one user (requires `userId`).
-- `list_groups` — paginated list of user groups, with `userCount`.
 - `list_my_teams` — teams the caller belongs to, with `canEdit` / `canDelete` / `canManageMembers` flags.
 
-`list_*` returns an empty `users` / `groups` / `teams` array when nothing matches — that is not an error. `pagination.hasNextPage` (teams: `hasNext`) says whether to request the next page.
+`list_*` returns an empty `users` / `teams` array when nothing matches — that is not an error. `pagination.hasNextPage` (teams: `hasNext`) says whether to request the next page.
 
 ---
 
@@ -201,7 +200,7 @@ Show the user the sources of an answer. The agent calls it once, last, after wri
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `citations` | `{ cite, quote? }[]` (1–30) | yes | `cite` copied from a search passage or a chat citation; `quote` (up to 500 characters), the passage text the answer relied on. |
+| `citations` | `{ cite, quote }[]` (1–30) | yes | `cite` copied from a search passage or a chat citation; `quote` (required, not empty), the passage text the answer relied on: the card shows its first 500 characters. |
 
 **Cite codes.** Every `pipeshub_search` passage and `pipeshub_chat` citation carries a `cite`: where the passage is, in one string, about 60 characters: `<recordId>.<page>.<block>.<sheet>.<x0>_<y0>_<x1>_<y1>`, any field after the record id possibly empty, the box in thousandths of the page. The code carries the location itself, so the server keeps nothing between calls. A code an agent copied with a slip (a dot added or dropped, backticks around it, the record id alone) still names its record, and stands for the whole record once that record is read; a thread message's code whose closing `n` became a number (`R..1...1`) still names message 1. A citation that is not a code, or whose loosely read code names a record PipesHub cannot read, is left out and named in the result, and the rest are shown, numbered as listed; an exact code still shows when its record cannot be read, as "Source". Only a call with no usable citation at all is an error.
 

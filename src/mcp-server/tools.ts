@@ -512,7 +512,8 @@ export function buildSDK(
       "tokenURL",
       z.string().default("/api/v1/oauth2/token"),
       cliFlags["token-url"],
-      disableStaticAuth,
+      // Where to get a token is not a credential: keep it when credentials must come from the caller.
+      false,
     ),
   };
 

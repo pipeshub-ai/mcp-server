@@ -35,7 +35,7 @@ export const startCommand = buildCommand({
       },
       host: {
         kind: "parsed",
-        brief: "The address to listen on when the SSE transport is enabled. Defaults to loopback; pass 0.0.0.0 to accept LAN connections",
+        brief: "The address to listen on when the SSE transport is enabled. Defaults to loopback; pass 0.0.0.0 to accept LAN connections, which then must each send their own credentials",
         default: DEFAULT_HOST,
         parse: String,
       },

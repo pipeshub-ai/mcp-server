@@ -8,6 +8,7 @@ import { Security } from "../../models/security.js";
 import { PipeshubCore } from "../../core.js";
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { encodeCite } from "../cite.js";
+import { getRequestContextStore } from "../../hooks/request-context.js";
 import { agentsListAgents } from "../../funcs/agentsListAgents.js";
 import { connectorGetConnectorStats } from "../../funcs/connectorGetConnectorStats.js";
 import { knowledgeHubGetKnowledgeHubRootNodes } from "../../funcs/knowledgeHubGetKnowledgeHubRootNodes.js";
@@ -231,8 +232,18 @@ export async function httpErrorResult(
     : "";
   return errorResult(
     `${context} failed (HTTP ${response.status} ${response.statusText}).`
-      + `${detail}${hint}${waitHint(response)}`,
+      + `${detail}${hint}${requestIdNote(response)}${waitHint(response)}`,
   );
+}
+
+/**
+ * The id to quote to whoever runs the instance: the one PipesHub answered
+ * with, else the one this call sent. Only a safe, short id is repeated.
+ */
+function requestIdNote(response: Response): string {
+  const id = response.headers.get("x-request-id")
+    ?? getRequestContextStore()?.sentId;
+  return id && /^[A-Za-z0-9._:-]{1,64}$/.test(id) ? ` Request id: ${id}.` : "";
 }
 
 /** What a 403 (other than a missing scope) or a 404 tells the model. */
@@ -357,6 +368,49 @@ export function lastBotMessage(conv: any): any {
   return [...messages].reverse().find(
     (m) => m?.messageType === "bot_response",
   );
+}
+
+/**
+ * True when PipesHub ended the run as `Failed`. The status is mixed-case on
+ * the wire (`Failed`), so compare without case.
+ */
+export function isFailedConversation(conv: any): boolean {
+  return typeof conv?.status === "string" && conv.status.toLowerCase() === "failed";
+}
+
+/**
+ * Why PipesHub failed the run: `failReason`, else the newest entry in
+ * `conversationErrors`. Null when the server sent neither.
+ */
+export function failReasonOf(conv: any): string | null {
+  if (typeof conv?.failReason === "string" && conv.failReason.trim()) {
+    return conv.failReason.trim();
+  }
+  const errors: any[] = Array.isArray(conv?.conversationErrors) ? conv.conversationErrors : [];
+  for (const e of [...errors].reverse()) {
+    if (typeof e?.message === "string" && e.message.trim()) return e.message.trim();
+  }
+  return null;
+}
+
+/**
+ * A run PipesHub ended as `Failed`, as a tool error. Returned as a normal
+ * result with `answer: null` and no reason, a client model cannot tell a
+ * broken agent from an empty answer, and it retries blind.
+ */
+export function failedRunResult(conv: any): CallToolResult {
+  const reason = failReasonOf(conv);
+  return errorResult(JSON.stringify({
+    conversationId: conv?._id,
+    title: conv?.title,
+    status: conv?.status,
+    failReason: reason,
+    error: reason
+      ? `PipesHub could not finish this chat: ${reason}`
+      : "PipesHub could not finish this chat and gave no reason.",
+    next: "Tell the user this run failed and give the reason. There is no answer "
+      + "for this turn. Fix the cause before you send the same request again.",
+  }));
 }
 
 export function trimConversation(conv: any) {
