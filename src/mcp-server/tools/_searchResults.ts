@@ -11,7 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { encodeCite } from "../cite.js";
-import { isoFromEpochMs, SNIPPET_MAX_CHARS } from "./_helpers.js";
+import { cutText, isoFromEpochMs, SNIPPET_MAX_CHARS } from "./_helpers.js";
 
 /** Passages shown per record. The rest are counted in `passagesFound`. */
 export const PASSAGES_PER_RECORD = 3;
@@ -150,7 +150,7 @@ export function linkLines(linked: unknown): { links: string[]; found: number } {
     const type = typeof row.recordType === "string" && row.recordType ? ` ${row.recordType}` : "";
     const rawName = typeof row.recordName === "string" ? linkText(row.recordName) : "";
     const name = rawName.length > LINK_NAME_MAX_CHARS
-      ? `${rawName.slice(0, LINK_NAME_MAX_CHARS)}…`
+      ? `${cutText(rawName, LINK_NAME_MAX_CHARS)}…`
       : rawName;
     const status = typeof row.status === "string" && row.status
       ? ` — ${linkText(row.status)}`
@@ -224,9 +224,7 @@ export function passageCut(text: string): number {
   }
   const space = reach.search(/\s\S*$/);
   if (space >= limit) return space;
-  // Not between the two halves of a character outside the Basic Multilingual Plane.
-  const code = text.charCodeAt(limit - 1);
-  return code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit;
+  return cutText(text, limit).length;
 }
 
 function toPassage(hit: any, text: string): SearchPassage {
@@ -318,7 +316,7 @@ export function groupSearchResults(
       ? doc.headerDetails
         .filter((d: unknown): d is string => typeof d === "string" && d.trim() !== "")
         .map(oneLine)
-        .map((d: string) => (d.length > DETAIL_MAX_CHARS ? `${d.slice(0, DETAIL_MAX_CHARS - 1)}…` : d))
+        .map((d: string) => (d.length > DETAIL_MAX_CHARS ? `${cutText(d, DETAIL_MAX_CHARS - 1)}…` : d))
         .slice(0, DETAILS_PER_RECORD)
       : [];
     const { links, found: linksFound } = linkLines(doc?.linkedRecords);

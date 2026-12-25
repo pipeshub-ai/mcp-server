@@ -821,6 +821,17 @@ export async function listAllAgents(
 export const SNIPPET_MAX_CHARS = 280;
 
 /**
+ * `text` cut to at most `max` UTF-16 units, one fewer when the cut would fall
+ * between the two halves of a character outside the Basic Multilingual Plane:
+ * half a pair is written as `\uFFFD` in UTF-8.
+ */
+export function cutText(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1);
+  const splitsPair = text.length > max && last >= 0xd800 && last <= 0xdbff;
+  return text.slice(0, splitsPair ? max - 1 : max);
+}
+
+/**
  * Trim a single search hit to what the LLM actually needs.
  *
  * The snippet is the passage, or the block text when there is no string
@@ -837,7 +848,7 @@ export function trimSearchHit(hit: any) {
     recordId: md.recordId,
     recordName: md.recordName,
     score: hit?.score,
-    snippet: cut ? full.slice(0, SNIPPET_MAX_CHARS) : full,
+    snippet: cut ? cutText(full, SNIPPET_MAX_CHARS) : full,
     ...(cut ? { snippetTruncated: true, contentChars: full.length } : {}),
     mimeType: md.mimeType,
     extension: md.extension,

@@ -17,7 +17,7 @@ import {
   passageCut,
   SEARCH_RESULT_MAX_CHARS,
 } from "../src/mcp-server/tools/_searchResults.js";
-import { SNIPPET_MAX_CHARS } from "../src/mcp-server/tools/_helpers.js";
+import { cutText, SNIPPET_MAX_CHARS, trimSearchHit } from "../src/mcp-server/tools/_helpers.js";
 
 // A search for ten records used to return one hit per passage. A match inside
 // a thread or a pull request brought back every passage of it, so the median
@@ -464,6 +464,17 @@ describe("what the record's header says of it", () => {
     const [entry] = groupSearchResults([], [{ _key: "r1", headerDetails: [`* Field: ${"x".repeat(5000)}`] }]);
     expect(entry!.details![0]!.length).toBeLessThanOrEqual(DETAIL_MAX_CHARS);
     expect(entry!.details![0]!.endsWith("…")).toBe(true);
+  });
+
+  test("a cut never leaves half of an emoji", () => {
+    const [detail] = groupSearchResults([], [{ _key: "r1", headerDetails: ["x".repeat(DETAIL_MAX_CHARS - 2) + "😀z"] }]);
+    expect(detail!.details).toEqual(["x".repeat(DETAIL_MAX_CHARS - 2) + "…"]);
+    const { links } = linkLines([{ relation: "linksTo", recordId: "r1", recordName: "x".repeat(99) + "😀z" }]);
+    expect(links).toEqual([`links to "${"x".repeat(99)}…" [r1]`]);
+    const text = "x".repeat(SNIPPET_MAX_CHARS - 1) + "😀z";
+    expect(trimSearchHit({ content: text }).snippet).toBe("x".repeat(SNIPPET_MAX_CHARS - 1));
+    // A pair that fits is kept.
+    expect(cutText("x😀z", 3)).toBe("x😀");
   });
 
   test("a record with none, or with something else there, has no details", () => {
