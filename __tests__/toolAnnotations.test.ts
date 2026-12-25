@@ -30,6 +30,14 @@ const WRITES = ["pipeshub_create_collection", "pipeshub_upload", "pipeshub_add_w
 /** Tools that can act: chat runs the assistant, which may use the user's connected actions. */
 const ACTS = ["pipeshub_chat"];
 
+/**
+ * Tools that reach outside the PipesHub server: a website crawl, and chat's web
+ * search and connected actions. Every other tool reads or writes the server's
+ * own data. A host treats an open-world call as sending its arguments out, and
+ * may ask the user first.
+ */
+const OPEN_WORLD = ["pipeshub_add_web_source", "pipeshub_chat"];
+
 async function listedDefinitions() {
   const { server } = createMCPServer({ logger: createConsoleLogger("error") });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -70,6 +78,13 @@ describe("tool annotations as a host sees them", () => {
       expect({ name, readOnlyHint: tools.get(name)?.readOnlyHint, destructiveHint: tools.get(name)?.destructiveHint })
         .toEqual({ name, readOnlyHint: false, destructiveHint: false });
     }
+  });
+
+  test("only tools that reach outside the server declare openWorldHint: true", async () => {
+    const tools = await listedTools();
+    const declared = Object.fromEntries([...tools].map(([name, a]) => [name, a.openWorldHint]));
+    const expected = Object.fromEntries([...tools.keys()].map((name) => [name, OPEN_WORLD.includes(name)]));
+    expect(declared).toEqual(expected);
   });
 
   test("pipeshub_search is read-only, so a host can run several at once", async () => {
