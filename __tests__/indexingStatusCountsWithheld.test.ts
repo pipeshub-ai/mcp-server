@@ -10,12 +10,26 @@ const KB = "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90";
 const ctx = () => ({ signal: new AbortController().signal }) as never;
 const textOf = (r: { content: Array<{ text?: string }> }) => r.content.map((c) => c.text ?? "").join("");
 
-function core(stats: () => Response) {
+type Rec = { id: string; indexingStatus: string; isInternal?: boolean };
+const recs = (n: number, indexingStatus: string, isInternal = false): Rec[] =>
+  Array.from({ length: n }, (_, i) => ({ id: `${indexingStatus}-${isInternal ? "folder" : "r"}-${i}`, indexingStatus, isInternal }));
+
+/** A server that pages as Knowledge Hub does: filters by status only, and `nextCursor` names the next page. */
+function core(stats: () => Response, records: Rec[] = recs(1, "COMPLETED"), listings: URL[] = [], cursors = true) {
   const fetcher = async (input: RequestInfo | URL) => {
     const url = new URL((input as Request).url);
     if (url.pathname === `/api/v1/connectors/${KB}`) return Response.json({ success: true, connector: { status: "IDLE" } });
     if (url.pathname === `/api/v1/connectors/${KB}/stats`) return stats();
-    return Response.json({ items: [], pagination: { totalItems: 0 } });
+    listings.push(url);
+    const q = url.searchParams;
+    const limit = Number(q.get("limit"));
+    const start = Number(q.get("cursor") ?? 0);
+    const matching = records.filter((r) => q.get("indexingStatus")!.split(",").includes(r.indexingStatus));
+    const hasNext = start + limit < matching.length;
+    return Response.json({
+      items: matching.slice(start, start + limit),
+      pagination: { hasNext, ...(hasNext && cursors ? { nextCursor: String(start + limit) } : {}) },
+    });
   };
   return new PipeshubCore({ serverURL: "https://pipeshub.test/api/v1", security: { bearerAuth: "t" }, httpClient: new HTTPClient({ fetcher }) });
 }
@@ -49,4 +63,55 @@ describe("pipeshub_indexing_status: withheld counts", () => {
       expect(textOf(out)).not.toContain(COUNTS_WITHHELD_NOTE);
     });
   }
+});
+
+describe("pipeshub_indexing_status: done without counts", () => {
+  const withheld = err403({ code: "HTTP_FORBIDDEN", message: "m", reasonCode: "MANAGERS_ONLY" });
+  const ask = async (records: Rec[], cursors = true) => {
+    const listings: URL[] = [];
+    const out = await tool$pipeshubIndexingStatus.tool(core(withheld, records, listings, cursors), { collectionId: KB }, ctx());
+    expect(out.isError).toBeUndefined();
+    return { body: JSON.parse(textOf(out)), listings };
+  };
+
+  // A crawl's folder placeholders stay NOT_STARTED, and a page of them hid the real record behind it.
+  test("a queued record behind a page of folder placeholders is found, so it is not done", async () => {
+    for (const folders of [25, 450]) {
+      const { body } = await ask([...recs(folders, "NOT_STARTED", true), ...recs(1, "QUEUED"), ...recs(3, "COMPLETED")]);
+      expect(body.done).toBe(false);
+      expect(body.pending).toEqual([{ recordId: "QUEUED-r-0", status: "QUEUED" }]);
+    }
+  });
+
+  test("an indexed source with only placeholders left is done", async () => {
+    const { body } = await ask([...recs(450, "NOT_STARTED", true), ...recs(3, "COMPLETED")]);
+    expect(body).toMatchObject({ done: true, pending: [], note: COUNTS_WITHHELD_NOTE });
+  });
+
+  test("a source with no record to open yet is not done", async () => {
+    for (const records of [[], recs(30, "NOT_STARTED", true)]) {
+      const { body } = await ask(records);
+      expect(body.done).toBe(false);
+      expect(body.note).toContain("Keep polling");
+    }
+  });
+
+  test("a source whose only records failed is done", async () => {
+    const { body } = await ask(recs(1, "FAILED"));
+    expect(body.done).toBe(true);
+    expect(body.failed).toHaveLength(1);
+  });
+
+  test("more placeholders than it reads past: done is unknown, after a bounded number of requests", async () => {
+    const { body, listings } = await ask([...recs(5000, "NOT_STARTED", true), ...recs(1, "QUEUED")]);
+    expect("done" in body).toBe(false);
+    expect(body.note).toContain("Stop polling");
+    expect(listings).toHaveLength(2 + 5);
+  });
+
+  test("a server that gives no cursor for the next page leaves done unknown", async () => {
+    const { body, listings } = await ask([...recs(450, "NOT_STARTED", true), ...recs(1, "COMPLETED")], false);
+    expect("done" in body).toBe(false);
+    expect(listings).toHaveLength(3);
+  });
 });
