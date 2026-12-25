@@ -435,7 +435,10 @@ again with \`offset\` set to \`nextOffset\`.`,
     title: "Semantic search",
     destructiveHint: false,
     idempotentHint: true,
-    openWorldHint: true,
+    // The query goes to this PipesHub server and searches its own index, never
+    // the web. A host that reads `true` here treats every search as sending
+    // data out, and asks the user before each one.
+    openWorldHint: false,
     // Search changes nothing in the org's data, and the tool asks the server
     // not to save it to the user's search history. Hosts such as Claude Code
     // run tools side by side only when they are read-only, so `false` here
