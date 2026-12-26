@@ -162,7 +162,7 @@ interface ServerOutsideDates {
 /** A match outside the date bounds: enough to recognise it and read it. */
 export type OutsideDatesRecord = Pick<
   SearchRecordEntry,
-  "recordId" | "recordName" | "recordType" | "webUrl" | "createdAt" | "status" | "passages"
+  "recordId" | "recordName" | "recordType" | "webUrl" | "createdAt" | "status" | "details" | "passages"
 >;
 
 /** What the agent is told about the matches the date bounds left out. */
@@ -182,7 +182,7 @@ const OUTSIDE_DATES_NOTE =
 
 /**
  * The best records a dated search's server found outside the bounds, each
- * with its name, link, date, status and best passage. A newer PipesHub server
+ * with its name, link, date, status, details and best passage. A newer PipesHub server
  * runs the same search once without dates and sends its best matches outside
  * them apart from the results; an older one sends nothing and this is
  * undefined.
@@ -205,10 +205,17 @@ export function shapeOutsideDates(server: ServerOutsideDates | undefined): Outsi
       ...(e.webUrl !== undefined ? { webUrl: e.webUrl } : {}),
       ...(e.createdAt !== undefined ? { createdAt: e.createdAt } : {}),
       ...(e.status !== undefined ? { status: e.status } : {}),
+      ...(e.details !== undefined ? { details: e.details } : {}),
       passages: e.passages,
     };
-    const size = JSON.stringify(record).length + 1;
+    let size = JSON.stringify(record).length + 1;
     if (shown.length > 0 && used + size > OUTSIDE_DATES_MAX_CHARS) break;
+    // The first is kept whatever its size, so its details give way instead.
+    while (record.details && used + size > OUTSIDE_DATES_MAX_CHARS) {
+      if (record.details.length > 1) record.details = record.details.slice(0, -1);
+      else delete record.details;
+      size = JSON.stringify(record).length + 1;
+    }
     shown.push(record);
     used += size;
   }
@@ -426,7 +433,8 @@ Before answering, check each part of the question against what you read.
 
 Returns text, one numbered entry per record, best first: name,
 \`recordId\`, type, source dates, \`parent\`, \`webUrl\`, a ticket's or PR's
-\`status\`, linked records (\`links\`), up to 3 passages (\`> \`) of
+\`status\`, header details (such as a document's status or version),
+linked records (\`links\`), up to 3 passages (\`> \`) of
 \`passagesFound\`; a timeline, 1 passage and each period's best records
 first. Stays under 20,000 characters (timeline: 12,000); if cut, call
 again with \`offset\` set to \`nextOffset\`.`,

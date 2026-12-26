@@ -11,7 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { encodeCite } from "../cite.js";
-import { isoFromEpochMs, SNIPPET_MAX_CHARS } from "./_helpers.js";
+import { cutText, isoFromEpochMs, SNIPPET_MAX_CHARS } from "./_helpers.js";
 
 /** Passages shown per record. The rest are counted in `passagesFound`. */
 export const PASSAGES_PER_RECORD = 3;
@@ -29,6 +29,16 @@ export const TIMELINE_PASSAGES_PER_RECORD = 1;
  * come first: "was the PR this thread links merged?" is what they answer.
  */
 export const LINKS_PER_RECORD = 3;
+
+/**
+ * Header detail lines shown per record. The server sends the ones that tell
+ * copies of a document apart (its status, its version) first; a long list of
+ * fields after them would crowd other records off the page.
+ */
+export const DETAILS_PER_RECORD = 8;
+
+/** Longest header detail line shown; the server caps its values too. */
+export const DETAIL_MAX_CHARS = 300;
 
 /** Longest linked record name shown; a link line stays one short line. */
 const LINK_NAME_MAX_CHARS = 100;
@@ -81,6 +91,11 @@ export interface SearchRecordEntry {
   parent?: string;
   /** A ticket's or pull request's state: "Merged 2026-09-25 by alice". */
   status?: string;
+  /**
+   * What the record's own header says of it beyond the fields above, one fact
+   * a line, as PipesHub's assistant reads it: "Status: Approved", "Version: 3".
+   */
+  details?: string[];
   /**
    * Records this one names or is named by, one line each:
    * `links to PULL_REQUEST "Fix sign-in" — Merged 2026-09-25 [<recordId>]`.
@@ -135,7 +150,7 @@ export function linkLines(linked: unknown): { links: string[]; found: number } {
     const type = typeof row.recordType === "string" && row.recordType ? ` ${row.recordType}` : "";
     const rawName = typeof row.recordName === "string" ? linkText(row.recordName) : "";
     const name = rawName.length > LINK_NAME_MAX_CHARS
-      ? `${rawName.slice(0, LINK_NAME_MAX_CHARS)}…`
+      ? `${cutText(rawName, LINK_NAME_MAX_CHARS)}…`
       : rawName;
     const status = typeof row.status === "string" && row.status
       ? ` — ${linkText(row.status)}`
@@ -209,9 +224,7 @@ export function passageCut(text: string): number {
   }
   const space = reach.search(/\s\S*$/);
   if (space >= limit) return space;
-  // Not between the two halves of a character outside the Basic Multilingual Plane.
-  const code = text.charCodeAt(limit - 1);
-  return code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit;
+  return cutText(text, limit).length;
 }
 
 function toPassage(hit: any, text: string): SearchPassage {
@@ -299,6 +312,13 @@ export function groupSearchResults(
     const status = typeof doc?.statusSummary === "string" && doc.statusSummary
       ? oneLine(doc.statusSummary)
       : undefined;
+    const details = Array.isArray(doc?.headerDetails)
+      ? doc.headerDetails
+        .filter((d: unknown): d is string => typeof d === "string" && d.trim() !== "")
+        .map(oneLine)
+        .map((d: string) => (d.length > DETAIL_MAX_CHARS ? `${cutText(d, DETAIL_MAX_CHARS - 1)}…` : d))
+        .slice(0, DETAILS_PER_RECORD)
+      : [];
     const { links, found: linksFound } = linkLines(doc?.linkedRecords);
     entries.push({
       recordId,
@@ -310,6 +330,7 @@ export function groupSearchResults(
       ...(updatedAt ? { updatedAt } : {}),
       ...(parent ? { parent } : {}),
       ...(status ? { status } : {}),
+      ...(details.length > 0 ? { details } : {}),
       ...(links.length > 0 ? { links } : {}),
       ...(linksFound > links.length ? { linksFound } : {}),
       ...(typeof best === "number" ? { score: best } : {}),

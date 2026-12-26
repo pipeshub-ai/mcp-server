@@ -4,6 +4,8 @@ import { HTTPClient } from "../src/lib/http.js";
 import { SHOW_CITATIONS_HINT } from "../src/mcp-server/cite.js";
 import { tool$pipeshubSearch } from "../src/mcp-server/tools/pipeshubSearch.js";
 import {
+  DETAIL_MAX_CHARS,
+  DETAILS_PER_RECORD,
   forgetSearches,
   groupSearchResults,
   LINKS_PER_RECORD,
@@ -15,7 +17,7 @@ import {
   passageCut,
   SEARCH_RESULT_MAX_CHARS,
 } from "../src/mcp-server/tools/_searchResults.js";
-import { SNIPPET_MAX_CHARS } from "../src/mcp-server/tools/_helpers.js";
+import { cutText, SNIPPET_MAX_CHARS, trimSearchHit } from "../src/mcp-server/tools/_helpers.js";
 
 // A search for ten records used to return one hit per passage. A match inside
 // a thread or a pull request brought back every passage of it, so the median
@@ -440,5 +442,44 @@ describe("pipeshub_search", () => {
       records: [{ recordId: "a", recordName: "a", score: 0.5, passagesFound: 1, passages: [{ text: "short", cite: "a...." }] }],
       next: SHOW_CITATIONS_HINT,
     });
+  });
+});
+
+describe("what the record's header says of it", () => {
+  // The facts that tell copies of a document apart (its status, its version)
+  // are in PipesHub's header for each record. An agent writes its answer from
+  // search results, so they must reach it here too.
+  test("a record keeps its own header details, one line each, capped", () => {
+    const [entry] = groupSearchResults([hit("r1", "text", 0.9)], [{
+      _key: "r1",
+      headerDetails: ["Status: Approved", "Version: 3", 7, "", "a\nb"],
+    }]);
+    expect(entry!.details).toEqual(["Status: Approved", "Version: 3", "a b"]);
+    const many = Array.from({ length: DETAILS_PER_RECORD + 4 }, (_, i) => `* Field ${i}: x`);
+    const [long] = groupSearchResults([], [{ _key: "r2", headerDetails: many }]);
+    expect(long!.details).toEqual(many.slice(0, DETAILS_PER_RECORD));
+  });
+
+  test("each detail is cut to a short line on this side too", () => {
+    const [entry] = groupSearchResults([], [{ _key: "r1", headerDetails: [`* Field: ${"x".repeat(5000)}`] }]);
+    expect(entry!.details![0]!.length).toBeLessThanOrEqual(DETAIL_MAX_CHARS);
+    expect(entry!.details![0]!.endsWith("…")).toBe(true);
+  });
+
+  test("a cut never leaves half of an emoji", () => {
+    const [detail] = groupSearchResults([], [{ _key: "r1", headerDetails: ["x".repeat(DETAIL_MAX_CHARS - 2) + "😀z"] }]);
+    expect(detail!.details).toEqual(["x".repeat(DETAIL_MAX_CHARS - 2) + "…"]);
+    const { links } = linkLines([{ relation: "linksTo", recordId: "r1", recordName: "x".repeat(99) + "😀z" }]);
+    expect(links).toEqual([`links to "${"x".repeat(99)}…" [r1]`]);
+    const text = "x".repeat(SNIPPET_MAX_CHARS - 1) + "😀z";
+    expect(trimSearchHit({ content: text }).snippet).toBe("x".repeat(SNIPPET_MAX_CHARS - 1));
+    // A pair that fits is kept.
+    expect(cutText("x😀z", 3)).toBe("x😀");
+  });
+
+  test("a record with none, or with something else there, has no details", () => {
+    const [none, odd] = groupSearchResults([], [{ _key: "r1" }, { _key: "r2", headerDetails: "Final" }]);
+    expect(none!.details).toBeUndefined();
+    expect(odd!.details).toBeUndefined();
   });
 });
