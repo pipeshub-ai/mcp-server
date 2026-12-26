@@ -4,7 +4,7 @@ import { HTTPClient } from "../src/lib/http.js";
 import { tool$pipeshubAddWebSource } from "../src/mcp-server/tools/pipeshubAddWebSource.js";
 import { tool$pipeshubConnectSource } from "../src/mcp-server/tools/pipeshubConnectSource.js";
 import { tool$pipeshubCreateCollection } from "../src/mcp-server/tools/pipeshubCreateCollection.js";
-import { tool$pipeshubIndexingStatus } from "../src/mcp-server/tools/pipeshubIndexingStatus.js";
+import { COUNTS_WITHHELD_NOTE, tool$pipeshubIndexingStatus } from "../src/mcp-server/tools/pipeshubIndexingStatus.js";
 import { tool$pipeshubUpload } from "../src/mcp-server/tools/pipeshubUpload.js";
 
 // The write tools turn an empty workspace into a searchable one. What can go
@@ -233,6 +233,39 @@ describe("pipeshub_indexing_status", () => {
     const out = jsonOf(await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx()));
     expect(out).toMatchObject({ done: true, total: 5002, pendingCount: 0, failedCount: 2 });
     expect(out.failed).toHaveLength(2);
+  });
+
+  // The counts take in every record of the source, so the route gives them to its managers only (a typed 403).
+  test("withheld counts: answers from the records the caller can open, with no totals", async () => {
+    const { core } = client((_req, seen) => {
+      if (seen.path === `/api/v1/connectors/${KB}`) return Response.json({ success: true, connector: { status: "IDLE" } });
+      if (seen.path === `/api/v1/connectors/${KB}/stats`) {
+        return Response.json(
+          { error: { code: "HTTP_FORBIDDEN", message: "Record counts are visible to the people who manage this connector.", reasonCode: "MANAGERS_ONLY" } },
+          { status: 403 },
+        );
+      }
+      const wanted = new URLSearchParams(seen.search).get("indexingStatus")?.split(",") ?? [];
+      const items = wanted.includes("QUEUED") ? [record("q-1", "QUEUED")] : [];
+      return Response.json({ items, pagination: { totalItems: items.length } });
+    });
+    const out = await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx());
+    expect(out.isError).toBeUndefined();
+    const body = jsonOf(out);
+    expect(body).toMatchObject({ done: false, pending: [{ status: "QUEUED" }], failed: [], note: COUNTS_WITHHELD_NOTE });
+    for (const k of ["total", "pendingCount", "failedCount"]) expect(k in body).toBe(false);
+  });
+
+  test("a 403 without a withheld-counts code is still an error", async () => {
+    const { core } = client((_req, seen) => {
+      if (seen.path === `/api/v1/connectors/${KB}`) return Response.json({ success: true, connector: { status: "IDLE" } });
+      if (seen.path === `/api/v1/connectors/${KB}/stats`) {
+        return Response.json({ error: { code: "HTTP_FORBIDDEN", message: "Insufficient KB permissions" } }, { status: 403 });
+      }
+      return Response.json({ items: [], pagination: { totalItems: 0 } });
+    });
+    const out = await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx());
+    expect(out.isError).toBe(true);
   });
 
   test("lists at most 25 pending records but counts them all", async () => {

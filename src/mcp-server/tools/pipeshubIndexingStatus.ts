@@ -9,12 +9,17 @@ import { PipeshubCore } from "../../core.js";
 import { connectorGetConnectorStats } from "../../funcs/connectorGetConnectorStats.js";
 import { connectorGetInstance, knowledgeHubCollectionRecords } from "../../funcs/knowledgeBaseWrite.js";
 import { ToolDefinition } from "../tools.js";
-import { errorResult, httpErrorResult, jsonResult, readJson } from "./_helpers.js";
+import { countsWithheld, errorResult, httpErrorResult, jsonResult, readJson } from "./_helpers.js";
 
 /** Records still in flight, or failed, that the answer names. */
 const MAX_LISTED = 25;
 const PENDING = ["NOT_STARTED", "QUEUED", "IN_PROGRESS", "PAUSED"] as const;
 const FAILED = ["FAILED", "FILE_TYPE_NOT_SUPPORTED", "EMPTY", "ENABLE_MULTIMODAL_MODELS"] as const;
+/** Indexing is over for these, and nothing went wrong. An older server ignores a status it does not know. */
+const SETTLED = ["COMPLETED", "AUTO_INDEX_OFF", "SKIPPED", "PASSWORD_PROTECTED"] as const;
+/** How far a listing is read past internal records before the answer is "unknown". */
+const SCAN_PAGE_SIZE = 200;
+const SCAN_MAX_PAGES = 5;
 
 const args = {
   collectionId: z.string().uuid().describe(
@@ -24,47 +29,90 @@ const args = {
 
 type Node = { id?: string; name?: string; indexingStatus?: string | null; reason?: string | null; isInternal?: boolean };
 
-/** The first `limit` matching records, without internal ones (a crawl's folder placeholders). */
+type Listing =
+  | { ok: true; records: object[]; hasNext: boolean; nextCursor?: string }
+  | { ok: false; result: CallToolResult };
+
+/** One page of the matching records, without internal ones (a crawl's folder placeholders). */
 async function listRecords(
   client: PipeshubCore,
   kbId: string,
-  limit: number,
+  query: { limit: number; indexingStatus: readonly string[]; cursor?: string },
   signal: AbortSignal,
-  indexingStatus?: readonly string[],
-): Promise<{ ok: true; records: object[] } | { ok: false; result: CallToolResult }> {
-  const r = await knowledgeHubCollectionRecords(
-    client,
-    kbId,
-    indexingStatus ? { limit, indexingStatus } : { limit },
-    { fetchOptions: { signal } },
-  );
+): Promise<Listing> {
+  const r = await knowledgeHubCollectionRecords(client, kbId, query, { fetchOptions: { signal } });
   if (!r.ok) return { ok: false, result: errorResult(`Indexing status: ${r.error.message}`) };
   const httpErr = await httpErrorResult(r.value, "Indexing status");
   if (httpErr) return { ok: false, result: httpErr };
-  const body = await readJson<{ items?: Node[] }>(r.value, "Indexing status");
+  const body = await readJson<{ items?: Node[]; pagination?: { hasNext?: boolean; nextCursor?: string | null } }>(
+    r.value,
+    "Indexing status",
+  );
   if (!body.ok) return { ok: false, result: body.result };
-  const items = (body.value.items ?? []).filter((n) => n.isInternal !== true);
+  const page = body.value.items ?? [];
+  const { hasNext, nextCursor } = body.value.pagination ?? {};
   return {
     ok: true,
-    records: items.map((n) => ({
+    records: page.filter((n) => n.isInternal !== true).map((n) => ({
       recordId: n.id,
       name: n.name,
       status: n.indexingStatus ?? "UNKNOWN",
       ...(n.reason ? { reason: n.reason } : {}),
     })),
+    hasNext: hasNext ?? page.length >= query.limit,
+    ...(nextCursor ? { nextCursor } : {}),
   };
+}
+
+/**
+ * The first matching records that are not internal. The server filters by
+ * status only, so a page can hold nothing but a crawl's folder placeholders
+ * with a real record behind them. Reads at most `SCAN_MAX_PAGES` pages and
+ * stops at the first one with a real record; `complete` is false when pages
+ * were left and none was found, so "none" is not known.
+ */
+async function findRecords(
+  client: PipeshubCore,
+  kbId: string,
+  indexingStatus: readonly string[],
+  signal: AbortSignal,
+): Promise<{ ok: true; records: object[]; complete: boolean } | { ok: false; result: CallToolResult }> {
+  let cursor: string | undefined;
+  for (let page = 0; page < SCAN_MAX_PAGES; page++) {
+    const r = await listRecords(
+      client,
+      kbId,
+      { limit: SCAN_PAGE_SIZE, indexingStatus, ...(cursor ? { cursor } : {}) },
+      signal,
+    );
+    if (!r.ok) return r;
+    if (r.records.length > 0 || !r.hasNext) {
+      return { ok: true, records: r.records.slice(0, MAX_LISTED), complete: true };
+    }
+    if (!r.nextCursor) break;
+    cursor = r.nextCursor;
+  }
+  return { ok: true, records: [], complete: false };
 }
 
 type Stats = { total: number; byStatus: Record<string, number> };
 
-/** `GET /connectors/{id}/stats`: the same counts the source's settings page shows. */
+/**
+ * `GET /connectors/{id}/stats`: the same counts the source's settings page shows.
+ * `stats: null` when the route withholds them (a 403 `countsWithheld` reads:
+ * a server that keeps the counts for the source's managers sends it).
+ */
 async function sourceStats(
   client: PipeshubCore,
   id: string,
   signal: AbortSignal,
-): Promise<{ ok: true; stats: Stats } | { ok: false; result: CallToolResult }> {
+): Promise<{ ok: true; stats: Stats | null } | { ok: false; result: CallToolResult }> {
   const r = await connectorGetConnectorStats(client, { connectorId: id }, { fetchOptions: { signal } });
   if (!r.ok) return { ok: false, result: errorResult(`Indexing status: ${r.error.message}`) };
+  if (await countsWithheld(r.value)) {
+    await r.value.body?.cancel();
+    return { ok: true, stats: null };
+  }
   const body = await readJson<{ data?: { stats?: { total?: number; indexingStatus?: Record<string, number> } } }>(
     r.value,
     "Indexing status",
@@ -74,6 +122,19 @@ async function sourceStats(
   if (typeof stats?.total !== "number") return { ok: false, result: errorResult("Indexing status: the response carried no counts.") };
   return { ok: true, stats: { total: stats.total, byStatus: stats.indexingStatus ?? {} } };
 }
+
+/** Said when the stats route withholds the counts from this caller. */
+export const COUNTS_WITHHELD_NOTE =
+  "The server withholds this source's record counts here: they are for its managers, or the connected app's limit "
+  + "leaves out part of the source. So total, pendingCount and failedCount are left out. "
+  + "`pending` and `failed` list the records you can open (25 at most each).";
+
+const NO_RECORDS_NOTE = "No records yet: an upload or a crawl may still be adding them. Keep polling.";
+const NONE_VISIBLE_NOTE =
+  "No records you can open yet: an upload or a crawl may still be adding them. Keep polling.";
+const DONE_UNKNOWN_NOTE =
+  "Whether indexing is finished could not be determined, so `done` is left out: the source holds too many "
+  + "internal folder records to look past. Stop polling; search it, or ask one of its managers.";
 
 /** A connector in these states may store more records (a crawl writes pages in batches). */
 const RUNNING = new Set(["QUEUED", "SYNCING", "FULL_SYNCING"]);
@@ -95,6 +156,46 @@ async function stillSyncing(client: PipeshubCore, id: string, signal: AbortSigna
 const sum = (byStatus: Record<string, number>, statuses: readonly string[]) =>
   statuses.reduce((n, s) => n + (byStatus[s] ?? 0), 0);
 
+/** No counts for this caller: answer from the records they can open alone. */
+async function answerWithoutCounts(
+  client: PipeshubCore,
+  id: string,
+  firstPending: { records: object[]; hasNext: boolean },
+  failed: object[],
+  syncing: boolean,
+  signal: AbortSignal,
+): Promise<CallToolResult> {
+  let pending = firstPending.records;
+  let done: boolean | undefined = false;
+  let note = "";
+  if (pending.length === 0 && !syncing) {
+    const more = firstPending.hasNext
+      ? await findRecords(client, id, PENDING, signal)
+      : { ok: true as const, records: [], complete: true };
+    if (!more.ok) return more.result;
+    pending = more.records;
+    if (!more.complete) {
+      done = undefined;
+      note = DONE_UNKNOWN_NOTE;
+    } else if (pending.length === 0) {
+      // Nothing pending is also what an empty source looks like, before its first record is stored.
+      const settled = failed.length > 0
+        ? { ok: true as const, records: failed, complete: true }
+        : await findRecords(client, id, SETTLED, signal);
+      if (!settled.ok) return settled.result;
+      done = settled.records.length > 0 ? true : settled.complete ? false : undefined;
+      if (done !== true) note = settled.complete ? NONE_VISIBLE_NOTE : DONE_UNKNOWN_NOTE;
+    }
+  }
+  return jsonResult({
+    ...(done === undefined ? {} : { done }),
+    ...(syncing ? { syncing: true } : {}),
+    pending,
+    failed,
+    note: note ? `${COUNTS_WITHHELD_NOTE} ${note}` : COUNTS_WITHHELD_NOTE,
+  });
+}
+
 const outputSchema = {
   done: z.boolean().optional(),
   total: z.number().optional(),
@@ -112,7 +213,9 @@ export const tool$pipeshubIndexingStatus: ToolDefinition<typeof args> = {
 finds only COMPLETED documents. Returns \`{ done, total, pendingCount,
 failedCount, pending, failed }\`; tell the user about \`failed\` entries (FAILED,
 FILE_TYPE_NOT_SUPPORTED, EMPTY, ENABLE_MULTIMODAL_MODELS, with a \`reason\`).
-AUTO_INDEX_OFF and SKIPPED count in \`total\` only.`,
+AUTO_INDEX_OFF and SKIPPED count in \`total\` only. A server may
+withhold the counts: \`note\` says so. No \`done\` means unknown:
+stop polling and read \`note\`.`,
   scopes: ["read"],
   annotations: {
     title: "Check a PipesHub collection's indexing progress",
@@ -126,13 +229,16 @@ AUTO_INDEX_OFF and SKIPPED count in \`total\` only.`,
   tool: async (client, args, ctx) => {
     const [stats, pending, failed, syncing] = await Promise.all([
       sourceStats(client, args.collectionId, ctx.signal),
-      listRecords(client, args.collectionId, MAX_LISTED, ctx.signal, PENDING),
-      listRecords(client, args.collectionId, MAX_LISTED, ctx.signal, FAILED),
+      listRecords(client, args.collectionId, { limit: MAX_LISTED, indexingStatus: PENDING }, ctx.signal),
+      listRecords(client, args.collectionId, { limit: MAX_LISTED, indexingStatus: FAILED }, ctx.signal),
       stillSyncing(client, args.collectionId, ctx.signal),
     ]);
     if (!stats.ok) return stats.result;
     if (!pending.ok) return pending.result;
     if (!failed.ok) return failed.result;
+    if (stats.stats === null) {
+      return answerWithoutCounts(client, args.collectionId, pending, failed.records, syncing, ctx.signal);
+    }
     const { total, byStatus } = stats.stats;
     const pendingCount = sum(byStatus, PENDING);
     return jsonResult({
@@ -145,7 +251,7 @@ AUTO_INDEX_OFF and SKIPPED count in \`total\` only.`,
       failedCount: sum(byStatus, FAILED),
       pending: pending.records,
       failed: failed.records,
-      ...(total === 0 ? { note: "No records yet: an upload or a crawl may still be adding them. Keep polling." } : {}),
+      ...(total === 0 ? { note: NO_RECORDS_NOTE } : {}),
     });
   },
 };

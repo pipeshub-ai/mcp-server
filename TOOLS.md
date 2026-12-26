@@ -258,6 +258,8 @@ Reports how far a collection's or a web source's records are through indexing, s
 
 **Response:** `{ done, total, pendingCount, failedCount, pending, failed }`. `done` is true when at least one record is stored, none is `NOT_STARTED`, `QUEUED`, `IN_PROGRESS` or `PAUSED`, and the source is not still syncing. A crawl stores pages in batches while it runs; meanwhile the response carries `syncing: true`. With nothing stored yet, `done` is false and a `note` says so, because a crawl stores its first page some time after it starts. `pending` and `failed` list up to 25 records each; `failed` covers records that will not become searchable (`FAILED`, `FILE_TYPE_NOT_SUPPORTED`, `EMPTY`, `ENABLE_MULTIMODAL_MODELS`) with the server's `reason`.
 
+Everyone who can open the source gets the counts, unless the server withholds them: some servers give them only to the source's managers, or not to a connected app whose limit leaves out part of the source. The caller then gets no `total`, `pendingCount` or `failedCount`, and a `note` that says why; the answer then comes from the records they can open. `done` is true when none of those is pending and at least one is indexed, failed or skipped; with none to open yet it is false. If a source's folder placeholders fill the first 1,000 matches, `done` is left out, because whether anything is pending is not known.
+
 ### `pipeshub_connect_source`
 
 Returns the page where the user connects a source (Slack, Drive, Jira, …). Connecting needs the user's own sign-in in a browser, so the tool writes nothing; the agent hands over the link and later checks `pipeshub_sources`.
@@ -299,7 +301,7 @@ Indexes a website. It sets up a Web connector for the user, as the connector set
 | "Who am I?" / "What's my user id?" | `pipeshub_directory` (`whoami`) |
 | "Who is X?" / "List everyone on the data team" | `pipeshub_directory` (`list_users` / `list_my_teams`) — not `pipeshub_search` |
 | First call of a session, before chat or search | `pipeshub_sources` (cache the result) |
-| "Index these docs" / the workspace is empty | `pipeshub_create_collection` → `pipeshub_upload` → `pipeshub_indexing_status` until `done` → `pipeshub_search` |
+| "Index these docs" / the workspace is empty | `pipeshub_create_collection` → `pipeshub_upload` → `pipeshub_indexing_status` until `done` (no `done` in the answer: stop polling and read `note`) → `pipeshub_search` |
 | "Connect our Jira / Slack / Drive" | `pipeshub_connect_source`, give the user the link |
 | "Index our docs site" / a public website | `pipeshub_add_web_source` → `pipeshub_indexing_status` (`collectionId` = `connectorId`) → `pipeshub_search` |
 | "Create a Jira ticket" / talk to a configured agent | `pipeshub_agents` → `pipeshub_chat` with that `agentId`; if no agent fits an action, `pipeshub_chat` without one |

@@ -134,11 +134,12 @@ export function knowledgeBaseUpload(
  * `GET /knowledgeBase/knowledge-hub/nodes/app/{kbId}?flattened=true` — one page
  * of a collection's records, optionally only those in `indexingStatus`. The
  * response's `pagination.totalItems` counts every match, not just the page.
+ * `cursor` is a previous answer's `pagination.nextCursor`: the page after it.
  */
 export function knowledgeHubCollectionRecords(
   client$: PipeshubCore,
   kbId: string,
-  query: { limit: number; indexingStatus?: readonly string[] },
+  query: { limit: number; indexingStatus?: readonly string[]; cursor?: string },
   options?: RequestOptions,
 ): Promise<SendResult> {
   return send(client$, {
@@ -149,7 +150,7 @@ export function knowledgeHubCollectionRecords(
     query: encodeFormQuery({
       flattened: true,
       nodeTypes: "record",
-      page: 1,
+      ...(query.cursor ? { cursor: query.cursor } : { page: 1 }),
       limit: query.limit,
       indexingStatus: query.indexingStatus?.join(","),
     }),
