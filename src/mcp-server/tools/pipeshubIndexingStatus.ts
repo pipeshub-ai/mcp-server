@@ -100,7 +100,7 @@ type Stats = { total: number; byStatus: Record<string, number> };
 /**
  * `GET /connectors/{id}/stats`: the same counts the source's settings page shows.
  * `stats: null` when the route withholds them (a 403 `countsWithheld` reads:
- * counts are for the source's managers only).
+ * a server that keeps the counts for the source's managers sends it).
  */
 async function sourceStats(
   client: PipeshubCore,
@@ -212,8 +212,8 @@ export const tool$pipeshubIndexingStatus: ToolDefinition<typeof args> = {
 finds only COMPLETED documents. Returns \`{ done, total, pendingCount,
 failedCount, pending, failed }\`; tell the user about \`failed\` entries (FAILED,
 FILE_TYPE_NOT_SUPPORTED, EMPTY, ENABLE_MULTIMODAL_MODELS, with a \`reason\`).
-AUTO_INDEX_OFF and SKIPPED count in \`total\` only. Only the source's
-managers get counts; others get \`note\` instead. No \`done\` means unknown:
+AUTO_INDEX_OFF and SKIPPED count in \`total\` only. A server may
+withhold the counts: \`note\` says so. No \`done\` means unknown:
 stop polling and read \`note\`.`,
   scopes: ["read"],
   annotations: {

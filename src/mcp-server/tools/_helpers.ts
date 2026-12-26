@@ -1007,7 +1007,7 @@ export function sourceCoverage(body: unknown): SourceCoverage | undefined {
   return { indexed, total, notIndexed };
 }
 
-/** The codes a `GET /connectors/{id}/stats` 403 carries when it withholds the counts from a caller who may open the source. */
+/** The codes a `GET /connectors/{id}/stats` 403 carries on a server that withholds the counts from a caller who may open the source. A server that does not send them answers with the counts, as before. */
 export const COUNTS_WITHHELD_CODES: ReadonlySet<string> = new Set(["MANAGERS_ONLY", "OUTSIDE_APP_LIMIT"]);
 
 /**
