@@ -301,7 +301,7 @@ Indexes a website. It sets up a Web connector for the user, as the connector set
 | "Who am I?" / "What's my user id?" | `pipeshub_directory` (`whoami`) |
 | "Who is X?" / "List everyone on the data team" | `pipeshub_directory` (`list_users` / `list_my_teams`) — not `pipeshub_search` |
 | First call of a session, before chat or search | `pipeshub_sources` (cache the result) |
-| "Index these docs" / the workspace is empty | `pipeshub_create_collection` → `pipeshub_upload` → `pipeshub_indexing_status` until `done` → `pipeshub_search` |
+| "Index these docs" / the workspace is empty | `pipeshub_create_collection` → `pipeshub_upload` → `pipeshub_indexing_status` until `done` (no `done` in the answer: stop polling and read `note`) → `pipeshub_search` |
 | "Connect our Jira / Slack / Drive" | `pipeshub_connect_source`, give the user the link |
 | "Index our docs site" / a public website | `pipeshub_add_web_source` → `pipeshub_indexing_status` (`collectionId` = `connectorId`) → `pipeshub_search` |
 | "Create a Jira ticket" / talk to a configured agent | `pipeshub_agents` → `pipeshub_chat` with that `agentId`; if no agent fits an action, `pipeshub_chat` without one |
