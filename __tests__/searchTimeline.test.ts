@@ -339,8 +339,8 @@ describe("what the agent is told", () => {
     expect(description).toContain("Leave them off unless the question is about when records were written");
     for (const chat of [true, false]) {
       const text = flat(pipeshubInstructions({ chat }));
-      expect(text).toContain("with `timeline`, and set the date filters to that span, widened past its end");
-      expect(text).toContain("On a plain search, date filters match when a record was written");
+      expect(text).toContain("use `timeline` and date filters widened past its end");
+      expect(text).toContain("on a plain search they match when a record was written");
     }
     expect(timelineArg).toContain("widen the span to take in write-ups made after the event");
     const createdAfter = flat((tool$pipeshubSearch.args as any).createdAfter.description);
@@ -355,9 +355,8 @@ describe("what the agent is told", () => {
     expect(description).toContain("check each part of the question against what you read");
     for (const chat of [true, false]) {
       const text = flat(pipeshubInstructions({ chat }));
-      expect(text).toContain("list the parts of the question and confirm each is answered from what you read");
+      expect(text).toContain("List the parts of the question and confirm each is answered from what you read");
       expect(text).toContain('For "all", "every" or "how many", do not stop at the first matches');
-      expect(text).toContain("`pipeshub_search` with `timeline`");
       expect(text).toContain('search for both the current state and the earlier one');
     }
   });

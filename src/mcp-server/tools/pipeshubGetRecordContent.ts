@@ -257,13 +257,12 @@ re-call with \`mode:"content"\`.
 Returns \`Path\` breadcrumbs, the current node's metadata, a children listing
 carrying \`record_id=\` or \`node_id=\` per row plus the group's total
 (\`Children 1-50 of 61\`), \`Related\` cross-references, and a \`Next:\` line.
-One page is usually every child, so only pass \`page:2\` when that \`Next:\`
-line says more exist.
+Pass \`page:2\` only when that \`Next:\` line says more exist.
 
 \`Related\` lists only links recorded inside a source (Jira issue links,
 GitHub blocked-by), not Slack messages or pages that mention the record. To
 find discussion of a PR or ticket, \`pipeshub_search\` for its number or URL
-with the Slack connector id in \`apps\`.
+with the Slack connector id in \`apps\`; for pages, search without \`apps\`.
 
 **\`mode:"lookup"\`** — turn an external reference into a recordId, the first
 step whenever the question names one. Returns that record's metadata (for a
