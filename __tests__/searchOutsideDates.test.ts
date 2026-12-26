@@ -131,6 +131,38 @@ describe("pipeshub_search outsideDates", () => {
     expect(out.outsideDates.recordsFound).toBe(8);
   });
 
+  test("the first record gives up details, not itself, to stay inside the size cap", async () => {
+    const long = {
+      _key: "long",
+      recordName: "Plan",
+      webUrl: "https://wiki.test/plan",
+      sourceCreatedAtTimestamp: MAY_21,
+      headerDetails: Array.from({ length: 8 }, (_, i) => `Field ${i}: ${"x".repeat(289)}`),
+    };
+    const core = client({
+      searchId: "s5",
+      searchResponse: {
+        searchResults: hits([standup]),
+        records: [standup],
+        outsideDates: {
+          searchResults: [{ ...hits([long])[0], content: "word ".repeat(200) }],
+          records: [long],
+        },
+      },
+    });
+
+    const out = JSON.parse(textOf(await tool$pipeshubSearch.tool(core, {
+      query: "the plan",
+      ...WEEK,
+    } as never, ctx())));
+
+    expect(JSON.stringify(out.outsideDates).length).toBeLessThanOrEqual(OUTSIDE_DATES_MAX_CHARS);
+    const [first] = out.outsideDates.records;
+    expect(first.recordId).toBe("long");
+    expect(first.details[0]).toStartWith("Field 0:");
+    expect(first.details.length).toBeLessThan(8);
+  });
+
   test("they stay inside their size cap by leaving out whole records", async () => {
     const outside = Array.from({ length: 5 }, (_, i) => ({
       _key: `o${i}`,

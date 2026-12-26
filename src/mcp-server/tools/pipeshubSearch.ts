@@ -208,8 +208,14 @@ export function shapeOutsideDates(server: ServerOutsideDates | undefined): Outsi
       ...(e.details !== undefined ? { details: e.details } : {}),
       passages: e.passages,
     };
-    const size = JSON.stringify(record).length + 1;
+    let size = JSON.stringify(record).length + 1;
     if (shown.length > 0 && used + size > OUTSIDE_DATES_MAX_CHARS) break;
+    // The first is kept whatever its size, so its details give way instead.
+    while (record.details && used + size > OUTSIDE_DATES_MAX_CHARS) {
+      if (record.details.length > 1) record.details = record.details.slice(0, -1);
+      else delete record.details;
+      size = JSON.stringify(record).length + 1;
+    }
     shown.push(record);
     used += size;
   }
