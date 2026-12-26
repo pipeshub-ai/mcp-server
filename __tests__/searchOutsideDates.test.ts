@@ -83,6 +83,29 @@ describe("pipeshub_search outsideDates", () => {
     expect(out.outsideDates.recordsFound).toBeUndefined();
   });
 
+  test("each keeps its details, so two copies of one document can be told apart", async () => {
+    const copies = [
+      { _key: "old", recordName: "Plan", sourceCreatedAtTimestamp: FEB_10, headerDetails: ["Version: 2"] },
+      { _key: "new", recordName: "Plan", sourceCreatedAtTimestamp: MAY_21, headerDetails: ["Version: 3"] },
+    ];
+    const core = client({
+      searchId: "s2",
+      searchResponse: {
+        searchResults: hits([standup]),
+        records: [standup],
+        outsideDates: { searchResults: hits(copies), records: copies },
+      },
+    });
+
+    const out = JSON.parse(textOf(await tool$pipeshubSearch.tool(core, {
+      query: "the plan",
+      ...WEEK,
+    } as never, ctx())));
+
+    expect(out.outsideDates.records.map((r: any) => r.details))
+      .toEqual([["Version: 2"], ["Version: 3"]]);
+  });
+
   test("at most five are shown, with how many were found", async () => {
     const outside = Array.from({ length: 8 }, (_, i) => ({
       _key: `o${i}`,

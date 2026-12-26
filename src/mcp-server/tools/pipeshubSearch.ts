@@ -162,7 +162,7 @@ interface ServerOutsideDates {
 /** A match outside the date bounds: enough to recognise it and read it. */
 export type OutsideDatesRecord = Pick<
   SearchRecordEntry,
-  "recordId" | "recordName" | "recordType" | "webUrl" | "createdAt" | "status" | "passages"
+  "recordId" | "recordName" | "recordType" | "webUrl" | "createdAt" | "status" | "details" | "passages"
 >;
 
 /** What the agent is told about the matches the date bounds left out. */
@@ -182,7 +182,7 @@ const OUTSIDE_DATES_NOTE =
 
 /**
  * The best records a dated search's server found outside the bounds, each
- * with its name, link, date, status and best passage. A newer PipesHub server
+ * with its name, link, date, status, details and best passage. A newer PipesHub server
  * runs the same search once without dates and sends its best matches outside
  * them apart from the results; an older one sends nothing and this is
  * undefined.
@@ -205,6 +205,7 @@ export function shapeOutsideDates(server: ServerOutsideDates | undefined): Outsi
       ...(e.webUrl !== undefined ? { webUrl: e.webUrl } : {}),
       ...(e.createdAt !== undefined ? { createdAt: e.createdAt } : {}),
       ...(e.status !== undefined ? { status: e.status } : {}),
+      ...(e.details !== undefined ? { details: e.details } : {}),
       passages: e.passages,
     };
     const size = JSON.stringify(record).length + 1;
