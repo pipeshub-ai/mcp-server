@@ -21,6 +21,7 @@ import {
 } from "../src/mcp-server/tools/pipeshubPreviewRecord.js";
 import { tool$pipeshubShowCitations } from "../src/mcp-server/tools/pipeshubShowCitations.js";
 import { visibleCitations } from "../src/mcp-app/collapse.js";
+import { kindOf, pageLabel, previewArguments, quotePages } from "../src/mcp-app/doc-kind.js";
 
 // The citation viewer is the MCP Apps view a host such as Claude shows after
 // an answer: the model calls `pipeshub_show_citations` with the cite codes of
@@ -366,6 +367,31 @@ describe("pipeshub_show_citations", () => {
   });
 
   // Seen on ChatGPT: with `quote` optional it sent only cites, and every card was blank.
+  test("a presentation's page is named as its slide", async () => {
+    const deck = "<record>\nRecord ID: R\nName: Roadmap.pptx\n"
+      + "MIME Type: application/vnd.openxmlformats-officedocument.presentationml.presentation\n\nbody";
+    const out = await tool$pipeshubShowCitations.tool(client([], 200, deck), {
+      citations: [{ cite: `${RID}.3.7..`, quote: "Q3 goals" }],
+    }, ctx());
+    expect((out.content[0] as { text: string }).text).toContain("[1] Roadmap.pptx, slide 3");
+  });
+
+  // A whole-file summary passage names no place: its cite and its source line claim no page, row or sheet.
+  test("a passage that names no place is cited as the whole record", async () => {
+    const summary = { recordId: RID, pageNum: [null], blockNum: null, blockType: "record_summary", extension: "xlsx" };
+    const cite = encodeCite(summary)!;
+    expect(cite).toBe(`${RID}....`);
+    expect(decodeCite(cite)).toEqual({ recordId: RID });
+    const book = "<record>\nRecord ID: R\nName: Stock.xlsx\n"
+      + "MIME Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\n\nbody";
+    const out = await tool$pipeshubShowCitations.tool(client([], 200, book), {
+      citations: [{ cite, quote: "This workbook lists stock by lot." }],
+    }, ctx());
+    expect((out.content[0] as { text: string }).text).toMatch(/\[1\] Stock\.xlsx(\n|$| \()/);
+    const data = (out._meta as any)["pipeshub/citations"].citations[0];
+    expect([data.pageNum, data.blockNum, data.sheetNum]).toEqual([undefined, undefined, undefined]);
+  });
+
   test("a citation without a quote is refused by the schema", () => {
     const schema = z.object(tool$pipeshubShowCitations.args);
     expect(schema.safeParse({ citations: [{ cite: `${RID}.1...` }] }).success).toBe(false);
@@ -528,9 +554,80 @@ describe("pipeshub_preview_record", () => {
     expect(out.structuredContent).toEqual({ mimeType: "application/pdf", totalBytes: 4, offset: 4, bytes: "" });
   });
 
+  test("as a PDF, it asks PipesHub to convert the file, and the original and the PDF never answer each other", async () => {
+    const asked: Array<string | null> = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      const convertTo = new URL((input as Request).url).searchParams.get("convertTo");
+      asked.push(convertTo);
+      return convertTo
+        ? new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "application/pdf" } })
+        : new Response(new Uint8Array([9]), { headers: { "content-type": "application/octet-stream" } });
+    };
+    const core = new PipeshubCore({
+      serverURL: "http://pipeshub.test/api/v1",
+      security: { bearerAuth: "t" },
+      httpClient: new HTTPClient({ fetcher }),
+    });
+    const pdf = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0, as: "pdf" }, ctx());
+    const original = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0 }, ctx());
+    const pdfAgain = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r1", offset: 0, as: "pdf" }, ctx());
+    expect(asked).toEqual(["application/pdf", null]);
+    expect(pdf.structuredContent).toMatchObject({ mimeType: "application/pdf", totalBytes: 3 });
+    expect(original.structuredContent).toMatchObject({ mimeType: "application/octet-stream", totalBytes: 1 });
+    expect(pdfAgain.structuredContent).toEqual(pdf.structuredContent);
+  });
+
   test("a refused record is an error, not an empty file", async () => {
     const out = await tool$pipeshubPreviewRecord.tool(client(new Uint8Array(0), 403), { recordId: "r1", offset: 0 }, ctx());
     expect(out.isError).toBe(true);
+  });
+});
+
+describe("presentation citations in the viewer", () => {
+  const PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  const deck = { number: 1, text: "Q3 goals", recordId: "r1", extension: "pptx", pageNum: [3] };
+
+  test("a PowerPoint record is fetched as the PDF PipesHub converts it to, and drawn as pages", () => {
+    expect(previewArguments(deck, 0)).toEqual({ recordId: "r1", offset: 0, as: "pdf" });
+    expect(kindOf(deck)).toBe("pdf");
+    for (const c of [
+      { number: 1, text: "", mimeType: PPTX },
+      { number: 1, text: "", mimeType: "application/vnd.ms-powerpoint" },
+      { number: 1, text: "", extension: "ppt" },
+      { number: 1, text: "", mimeType: "application/vnd.google-apps.presentation" },
+    ]) {
+      expect({ kind: kindOf(c), as: previewArguments({ ...c, recordId: "r1" }, 0).as }).toEqual({ kind: "pdf", as: "pdf" });
+    }
+  });
+
+  test("its page is shown as the slide; other records are fetched as stored and keep their page", () => {
+    expect(pageLabel(deck)).toBe("Slide 3");
+    const report = { number: 2, text: "", recordId: "r2", extension: "pdf", pageNum: [4] };
+    expect(previewArguments(report, 512)).toEqual({ recordId: "r2", offset: 512 });
+    expect(pageLabel(report)).toBe("Page 4");
+    // PipesHub does not convert OpenDocument presentations: they stay quotes.
+    expect(kindOf({ number: 3, text: "", extension: "odp" })).toBe("text");
+  });
+
+  test("a slide's quote is looked for on its own slide only, even past the search limit; other records search the first pages", () => {
+    expect(quotePages({ ...deck, pageNum: [3] }, 400, 200)).toEqual([3]);
+    expect(quotePages({ ...deck, pageNum: [350] }, 400, 200)).toEqual([350]);
+    expect(quotePages({ ...deck, pageNum: [9] }, 5, 200)).toEqual([]);
+    expect(quotePages({ number: 2, text: "", extension: "docx", pageNum: [3] }, 4, 200)).toEqual([1, 2, 3, 4]);
+    expect(quotePages({ number: 2, text: "", extension: "docx" }, 400, 200)).toHaveLength(200);
+  });
+
+  test("a specific type wins over a .pptx name; the name decides only when the type is missing or generic", () => {
+    const SHEET = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const named = { number: 1, text: "", recordId: "r1", extension: "pptx", pageNum: [2] };
+    const sheet = { ...named, mimeType: SHEET };
+    expect([kindOf(sheet), previewArguments(sheet, 0).as, pageLabel(sheet)]).toEqual(["sheet", undefined, "Page 2"]);
+    const pdf = { ...named, mimeType: "application/pdf" };
+    expect([kindOf(pdf), previewArguments(pdf, 0).as, pageLabel(pdf)]).toEqual(["pdf", undefined, "Page 2"]);
+    for (const mimeType of [undefined, "application/octet-stream"]) {
+      const c = { ...named, mimeType };
+      expect([kindOf(c), previewArguments(c, 0).as, pageLabel(c)]).toEqual(["pdf", "pdf", "Slide 2"]);
+    }
   });
 });
 
@@ -549,5 +646,58 @@ describe("citations card: the first few, then +N more", () => {
     expect(visibleCitations(list(4), false)).toEqual({ shown: list(4) });
     expect(visibleCitations(list(5), false)).toEqual({ shown: [1, 2, 3], toggle: "+2 more" });
     expect(visibleCitations(list(0), false)).toEqual({ shown: [] });
+  });
+});
+
+// A converted preview is cached per caller: one caller's PDF of a record is never served to another,
+// and a refused conversion is not cached.
+describe("pipeshub_preview_record as pdf: the cache is per caller", () => {
+  const callCtx = () => ({ signal: new AbortController().signal }) as any;
+  const coreWith = (token: string, fetcher: (input: RequestInfo | URL) => Promise<Response>) =>
+    new PipeshubCore({
+      serverURL: "http://p.test/api/v1",
+      security: { bearerAuth: token },
+      httpClient: new HTTPClient({ fetcher }),
+    });
+
+  test("two callers, same record: each gets the PDF converted for them", async () => {
+    clearPreviewCache();
+    const asked: string[] = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      const req = input as Request;
+      const auth = req.headers.get("authorization") ?? "";
+      asked.push(`${auth}|${new URL(req.url).searchParams.get("convertTo")}`);
+      const byte = auth.endsWith("alice") ? 1 : 2;
+      return new Response(new Uint8Array([byte, byte]), { headers: { "content-type": "application/pdf" } });
+    };
+    const a = await tool$pipeshubPreviewRecord.tool(coreWith("alice", fetcher), { recordId: "r1", offset: 0, as: "pdf" }, callCtx());
+    const b = await tool$pipeshubPreviewRecord.tool(coreWith("bob", fetcher), { recordId: "r1", offset: 0, as: "pdf" }, callCtx());
+    expect(asked).toEqual(["Bearer alice|application/pdf", "Bearer bob|application/pdf"]);
+    expect((a.structuredContent as any).bytes).toBe(Buffer.from([1, 1]).toString("base64"));
+    expect((b.structuredContent as any).bytes).toBe(Buffer.from([2, 2]).toString("base64"));
+  });
+
+  test("a refused conversion is an error and the next call asks again", async () => {
+    clearPreviewCache();
+    const asked: Array<string | null> = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      asked.push(new URL((input as Request).url).searchParams.get("convertTo"));
+      return asked.length === 1
+        ? new Response("no", { status: 404 })
+        : new Response(new Uint8Array([7]), { headers: { "content-type": "application/pdf" } });
+    };
+    const core = coreWith("t", fetcher);
+    const first = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
+    expect(first.isError).toBe(true);
+    const second = await tool$pipeshubPreviewRecord.tool(core, { recordId: "r9", offset: 0, as: "pdf" }, callCtx());
+    expect(second.isError ?? false).toBe(false);
+    expect(asked).toEqual(["application/pdf", "application/pdf"]);
+    expect((second.structuredContent as any).bytes).toBe(Buffer.from([7]).toString("base64"));
+  });
+
+  test("as accepts only pdf", () => {
+    const schema = z.object(tool$pipeshubPreviewRecord.args);
+    expect(schema.safeParse({ recordId: "r", as: "docx" }).success).toBe(false);
+    expect(schema.safeParse({ recordId: "r", as: "pdf" }).success).toBe(true);
   });
 });

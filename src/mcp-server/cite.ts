@@ -28,6 +28,23 @@ export interface CiteLocation {
   previewRenderable?: false;
 }
 
+/** PowerPoint and Google Slides types: the ones PipesHub converts to PDF for a preview. */
+const PRESENTATION_MIMES = new Set([
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.google-apps.presentation",
+]);
+
+/** Types that say nothing about the file: only then does the name's extension decide. */
+const GENERIC_MIMES = new Set(["", "application/octet-stream", "binary/octet-stream"]);
+
+/** A slide deck: its cited page is a slide. A specific type wins over the name (`budget.pptx` stored as a spreadsheet is a spreadsheet). */
+export const isPresentation = (r: { extension?: string | undefined; mimeType?: string | undefined }) => {
+  const mime = (r.mimeType ?? "").trim().toLowerCase();
+  if (PRESENTATION_MIMES.has(mime)) return true;
+  return GENERIC_MIMES.has(mime) && (r.extension === "ppt" || r.extension === "pptx");
+};
+
 const RECORD_ID = /^[A-Za-z0-9-]{1,64}$/;
 const CITE = /^([A-Za-z0-9-]{1,64})\.(\d{0,6})\.(\d{0,7})\.(\d{0,4})\.(?:(\d{1,3})_(\d{1,3})_(\d{1,3})_(\d{1,3}))?(\.n)?$/;
 

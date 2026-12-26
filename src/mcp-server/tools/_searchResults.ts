@@ -10,11 +10,19 @@
  */
 
 import { createHash } from "node:crypto";
-import { encodeCite } from "../cite.js";
+import { decodeCite, encodeCite } from "../cite.js";
 import { isoFromEpochMs, SNIPPET_MAX_CHARS } from "./_helpers.js";
 
 /** Passages shown per record. The rest are counted in `passagesFound`. */
 export const PASSAGES_PER_RECORD = 3;
+
+/**
+ * Passages about the record as a whole (a whole-file or sheet summary, any
+ * passage that names no page, row or box) shown per record, as its `context`.
+ * They are not counted against `PASSAGES_PER_RECORD`: a summary that ranks
+ * first must not push out a passage that says where the answer is.
+ */
+export const CONTEXT_PER_RECORD = 1;
 
 /**
  * Passages shown per record of a timeline search, which lists records from
@@ -91,6 +99,8 @@ export interface SearchRecordEntry {
   score?: number;
   /** Passages search returned for this record, shown or not. */
   passagesFound: number;
+  /** What the record is about as a whole: a summary naming no place in it. */
+  context?: SearchPassage[];
   passages: SearchPassage[];
 }
 
@@ -214,6 +224,19 @@ export function passageCut(text: string): number {
   return code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit;
 }
 
+/**
+ * A passage about the whole record rather than a place in it: the record's
+ * summary, or a block the server places at no page, row or box (a sheet's
+ * summary names its sheet only). Only a server-shaped hit (it names its
+ * `blockType`) is judged by place; others stay passages, as before.
+ */
+export function isRecordContext(md: any): boolean {
+  if (md?.blockType === "record_summary" || md?.isRecordSummary === true) return true;
+  if (typeof md?.blockType !== "string") return false;
+  const loc = decodeCite(encodeCite(md) ?? "");
+  return loc !== undefined && !loc.pageNum && !loc.blockNum && !loc.boundingBox;
+}
+
 function toPassage(hit: any, text: string): SearchPassage {
   const cut = text.length > SNIPPET_MAX_CHARS + PASSAGE_REACH_CHARS;
   const pages = Array.isArray(hit?.metadata?.pageNum)
@@ -279,13 +302,15 @@ export function groupSearchResults(
     const md = found[0]?.hit?.metadata ?? {};
     const ranked = [...found].sort(passageOrder);
     const passages: SearchPassage[] = [];
+    const context: SearchPassage[] = [];
     const seen = new Set<string>();
     for (const { hit } of ranked) {
-      if (passages.length >= passagesPerRecord) break;
+      const shelf = isRecordContext(hit?.metadata) ? context : passages;
+      if (shelf.length >= (shelf === context ? CONTEXT_PER_RECORD : passagesPerRecord)) continue;
       const text = passageText(hit);
       if (text === undefined || seen.has(text)) continue;
       seen.add(text);
-      passages.push(toPassage(hit, text));
+      shelf.push(toPassage(hit, text));
     }
     const best = ranked[0]?.hit?.score;
     const omitted = omittedPassages[recordId];
@@ -315,6 +340,7 @@ export function groupSearchResults(
       ...(typeof best === "number" ? { score: best } : {}),
       passagesFound: found.length
         + (typeof omitted === "number" && omitted > 0 ? omitted : 0),
+      ...(context.length > 0 ? { context } : {}),
       passages,
     });
   }

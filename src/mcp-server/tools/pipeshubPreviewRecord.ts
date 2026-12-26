@@ -15,6 +15,9 @@ const args = {
   offset: z.number().int().min(0).default(0).describe(
     "Byte offset of the slice. Pass the previous call's `nextOffset`.",
   ),
+  as: z.enum(["pdf"]).optional().describe(
+    "`pdf`: the file as the PDF PipesHub converts it to (presentations).",
+  ),
 };
 
 type StoredFile = { bytes: Uint8Array; mimeType: string };
@@ -35,12 +38,13 @@ export const FILE_CACHE_MAX_BYTES = 200 * 1024 * 1024;
  * record. A caller without a bearer token (OAuth client credentials, which
  * this server does not recommend) is not cached: its secret stays out of keys.
  */
-async function cacheKey(client: PipeshubCore, recordId: string): Promise<string | undefined> {
+async function cacheKey(client: PipeshubCore, recordId: string, as: string): Promise<string | undefined> {
   const security: any = await extractSecurity(client._options.security as any);
   const token = typeof security?.bearerAuth === "string" ? security.bearerAuth : "";
   if (!token) return undefined;
   const who = createHash("sha256").update(token).digest("hex");
-  return `${who}|${client._baseURL ?? ""}|${recordId}`;
+  // The variant too: the original and its PDF never answer each other.
+  return `${who}|${client._baseURL ?? ""}|${recordId}|${as}`;
 }
 
 function evict(now: number) {
@@ -54,8 +58,14 @@ function evict(now: number) {
   }
 }
 
-async function download(client: PipeshubCore, recordId: string, signal: AbortSignal): Promise<StoredFile> {
-  const [result] = await recordsStreamRecordBuffer(client, { recordId }, {
+async function download(
+  client: PipeshubCore,
+  recordId: string,
+  as: "pdf" | undefined,
+  signal: AbortSignal,
+): Promise<StoredFile> {
+  const request = { recordId, ...(as === "pdf" ? { convertTo: "application/pdf" } : {}) };
+  const [result] = await recordsStreamRecordBuffer(client, request, {
     fetchOptions: { signal },
   }).$inspect();
   if (!result.ok) throw new Error(result.error.message);
@@ -81,16 +91,17 @@ export async function previewFile(
   client: PipeshubCore,
   recordId: string,
   signal: AbortSignal,
+  as?: "pdf",
 ): Promise<StoredFile> {
-  const key = await cacheKey(client, recordId);
-  if (!key) return download(client, recordId, signal);
+  const key = await cacheKey(client, recordId, as ?? "");
+  if (!key) return download(client, recordId, as, signal);
   const now = Date.now();
   evict(now);
   const hit = fileCache.get(key);
   if (hit) return hit.file;
   // The first slice's request may be cancelled; the download must not be
   // tied to it, or the next slice would find a failed entry.
-  const file = download(client, recordId, AbortSignal.timeout(FILE_CACHE_TTL_MS));
+  const file = download(client, recordId, as, AbortSignal.timeout(FILE_CACHE_TTL_MS));
   const entry = { file, at: now, size: 0 };
   fileCache.set(key, entry);
   file.then((f) => {
@@ -108,7 +119,7 @@ export function clearPreviewCache() {
 /**
  * Only the citation viewer calls this: `ui.visibility: ["app"]` hides it
  * from the model in MCP Apps hosts. It returns the record's file as stored,
- * in slices that fit in one tool result.
+ * or with `as: "pdf"` converted by PipesHub, in slices that fit in one tool result.
  */
 export const tool$pipeshubPreviewRecord: ToolDefinition<typeof args> = {
   name: "pipeshub_preview_record",
@@ -126,7 +137,7 @@ export const tool$pipeshubPreviewRecord: ToolDefinition<typeof args> = {
   tool: async (client, args, ctx) => {
     let stored: StoredFile;
     try {
-      stored = await previewFile(client, args.recordId, ctx.signal);
+      stored = await previewFile(client, args.recordId, ctx.signal, args.as);
     } catch (err) {
       return errorResult((err as Error).message);
     }

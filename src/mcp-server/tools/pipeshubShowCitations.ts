@@ -2,7 +2,7 @@ import * as z from "zod";
 import { connectorGetRecordContent } from "../../funcs/connectorGetRecordContent.js";
 import { headerField } from "./pipeshubGetRecordContent.js";
 import { PipeshubCore } from "../../core.js";
-import { CiteLocation, decodeCiteLoosely } from "../cite.js";
+import { CiteLocation, decodeCiteLoosely, isPresentation } from "../cite.js";
 import {
   CITATION_VIEWER_DATA_KEY,
   citationViewerToolMeta,
@@ -73,7 +73,7 @@ async function recordInfo(
 /** One citation as a line of text: the record, where in it, and its link. */
 function sourceLine(c: CiteLocation & RecordInfo & { recordName: string }): string {
   const where = c.pageNum?.length
-    ? `, page ${c.pageNum[0]}`
+    ? `, ${isPresentation(c) ? "slide" : "page"} ${c.pageNum[0]}`
     : c.blockNum?.length ? `, block ${c.blockNum[0]}` : "";
   return `${c.recordName}${where}${c.webUrl ? ` (${c.webUrl})` : ""}`;
 }

@@ -306,8 +306,9 @@ export async function search(
         ? { passagesFound: rec["passagesFound"] }
         : {}),
     }));
+    // A record's context (its summary) is a passage it matched too.
     hits = entries.flatMap((rec) =>
-      arr(rec["passages"]).map((p) => ({
+      [...arr(rec["context"]), ...arr(rec["passages"])].map((p) => ({
         recordId: rec["recordId"] ?? null,
         recordName: rec["recordName"] ?? null,
         webUrl: rec["webUrl"] ?? null,
