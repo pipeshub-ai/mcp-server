@@ -136,7 +136,7 @@ describe("searchResultText", () => {
     expect(out.match(/^ {3}recordId: /gm)).toEqual(["   recordId: "]);
   });
 
-  test("a detail shaped like one of the record's fields cannot pass for it (QA-WS6-5)", () => {
+  test("a detail shaped like one of the record's fields cannot pass for it", () => {
     const [entry] = groupSearchResults([], [{
       _key: "r1",
       recordName: "Plan",
