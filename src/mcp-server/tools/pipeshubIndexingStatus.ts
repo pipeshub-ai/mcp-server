@@ -125,7 +125,8 @@ async function sourceStats(
 
 /** Said when the stats route withholds the counts from this caller. */
 export const COUNTS_WITHHELD_NOTE =
-  "Record counts are shown to the source's managers only, so total, pendingCount and failedCount are left out. "
+  "The server withholds this source's record counts here: they are for its managers, or the connected app's limit "
+  + "leaves out part of the source. So total, pendingCount and failedCount are left out. "
   + "`pending` and `failed` list the records you can open (25 at most each).";
 
 const NO_RECORDS_NOTE = "No records yet: an upload or a crawl may still be adding them. Keep polling.";

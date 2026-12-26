@@ -43,6 +43,9 @@ describe("pipeshub_indexing_status: withheld counts", () => {
       expect(out.isError).toBeUndefined();
       const body = JSON.parse(textOf(out));
       expect(body.note).toBe(COUNTS_WITHHELD_NOTE);
+      // One note for both codes, so it names both reasons.
+      expect(body.note).toContain("its managers");
+      expect(body.note).toContain("connected app's limit");
       expect(body.done).toBe(true);
       for (const k of ["total", "pendingCount", "failedCount"]) expect(k in body).toBe(false);
     });
