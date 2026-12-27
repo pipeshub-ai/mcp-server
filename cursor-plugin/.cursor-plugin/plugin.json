@@ -1,7 +1,7 @@
 {
   "name": "pipeshub",
   "displayName": "PipesHub",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "description": "Permissioned search and cited answers over Slack, Drive, Gmail, Jira, Confluence, and 50+ workplace sources, from inside Cursor.",
   "author": {
     "name": "PipesHub"
