@@ -30,8 +30,16 @@ const WRITES = ["pipeshub_create_collection", "pipeshub_upload", "pipeshub_add_w
 /** Tools that can act: chat runs the assistant, which may use the user's connected actions. */
 const ACTS = ["pipeshub_chat"];
 
-async function listedDefinitions() {
-  const { server } = createMCPServer({ logger: createConsoleLogger("error") });
+/**
+ * Tools that reach outside the PipesHub server: a website crawl, and chat's web
+ * search and connected actions. Every other tool reads or writes the server's
+ * own data. A host treats an open-world call as sending its arguments out, and
+ * may ask the user first.
+ */
+const OPEN_WORLD = ["pipeshub_add_web_source", "pipeshub_chat"];
+
+async function listedDefinitions(options: { dynamic?: boolean } = {}) {
+  const { server } = createMCPServer({ logger: createConsoleLogger("error"), ...options });
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   // A client that shows MCP Apps views, so the citation tools are listed too.
@@ -72,6 +80,13 @@ describe("tool annotations as a host sees them", () => {
     }
   });
 
+  test("only tools that reach outside the server declare openWorldHint: true", async () => {
+    const tools = await listedTools();
+    const declared = Object.fromEntries([...tools].map(([name, a]) => [name, a.openWorldHint]));
+    const expected = Object.fromEntries([...tools.keys()].map((name) => [name, OPEN_WORLD.includes(name)]));
+    expect(declared).toEqual(expected);
+  });
+
   test("pipeshub_search is read-only, so a host can run several at once", async () => {
     const search = (await listedTools()).get("pipeshub_search");
     expect(search?.readOnlyHint).toBe(true);
@@ -103,6 +118,40 @@ describe("tool annotations as a host sees them", () => {
     await client.close();
     expect(r.isError).toBe(true);
     expect(JSON.stringify(r.content)).toContain("app");
+  });
+});
+
+// `--mode dynamic` lists meta-tools in place of the tools above, so a host
+// decides from their hints alone.
+describe("tool annotations in dynamic mode", () => {
+  const hints = async () =>
+    new Map((await listedDefinitions({ dynamic: true })).map((t) => [t.name, {
+      readOnly: t.annotations?.readOnlyHint,
+      destructive: t.annotations?.destructiveHint,
+      openWorld: t.annotations?.openWorldHint,
+    }]));
+  const lookup = { readOnly: true, destructive: false, openWorld: false };
+
+  test("the meta-tools that only look up say so, and execute_tool declares the worst case", async () => {
+    expect(Object.fromEntries(await hints())).toEqual({
+      list_tools: lookup,
+      describe_tool_input: lookup,
+      list_scopes: lookup,
+      // One tool runs every other, chat and the website crawl included.
+      execute_tool: { readOnly: false, destructive: true, openWorld: true },
+    });
+  });
+
+  test("execute_tool claims no more safety than any tool it can run", async () => {
+    const execute = (await hints()).get("execute_tool")!;
+    for (const [name, tool] of await listedTools()) {
+      expect({
+        name,
+        readOnly: !execute.readOnly || tool.readOnlyHint === true,
+        destructive: execute.destructive || tool.destructiveHint === false,
+        openWorld: execute.openWorld || tool.openWorldHint === false,
+      }).toEqual({ name, readOnly: true, destructive: true, openWorld: true });
+    }
   });
 });
 
