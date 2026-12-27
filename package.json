@@ -30,7 +30,8 @@
     "zod": "^4.0.0"
   },
   "overrides": {
-    "@modelcontextprotocol/sdk": "^1.32.0"
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@hono/node-server": "^1.19.20"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "^1.2.0",
