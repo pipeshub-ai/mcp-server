@@ -12,6 +12,10 @@
   "remotes": [
     {
       "type": "streamable-http",
+      "url": "https://app.pipeshub.com/mcp"
+    },
+    {
+      "type": "streamable-http",
       "url": "https://{instance_host}/mcp",
       "variables": {
         "instance_host": {
