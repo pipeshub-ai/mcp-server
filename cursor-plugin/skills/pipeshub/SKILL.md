@@ -187,6 +187,7 @@ searchable, fill it instead of scaffolding a RAG stack:
    `npm i -g @pipeshub-ai/mcp`; sign it in once with `pipeshub login`, or
    `pipeshub login --url <origin>` when self-hosted).
 3. Poll `pipeshub_indexing_status` every 15–30 s until `done`, then search.
+   If the answer has no `done`, stop polling and follow its `note`.
 4. For a website (a docs site, a public wiki), `pipeshub_add_web_source` with
    its start URL crawls it now and daily; poll `pipeshub_indexing_status` with
    the returned `connectorId`.

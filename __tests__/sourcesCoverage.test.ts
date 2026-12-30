@@ -167,6 +167,20 @@ describe("pipeshub_sources coverage", () => {
     expect("coverageNote" in body).toBe(false);
   });
 
+  test("withheld counts (a 403 with MANAGERS_ONLY) keep the source, give no coverage, and warn as a denied one", async () => {
+    const { core } = instance(
+      [{ id: CONN, name: "GitHub", connector: "GITHUB" }],
+      { [CONN]: { status: 403, body: { error: { code: "HTTP_FORBIDDEN", message: "m", reasonCode: "MANAGERS_ONLY" } } } },
+    );
+    const out = await tool$pipeshubSources.tool(core, {} as never, ctx());
+    expect(out.isError).toBeUndefined();
+    const body = jsonOf(out);
+    expect("coverage" in body.sources[0]).toBe(false);
+    expect(body.notes).toEqual([
+      "coverage is missing for 1 source(s) whose indexing counts this account cannot open.",
+    ]);
+  });
+
   test("the description names coverage", () => {
     expect(tool$pipeshubSources.description).toContain("`coverage`");
   });

@@ -42,9 +42,9 @@ fresh sandbox before the install.
 | The person says | Use |
 | --- | --- |
 | "Make these files searchable" | `pipeshub collection create "<name>"` (or reuse a `kind: knowledgeBase` id from `pipeshub sources`), then `pipeshub upload <collectionId> <path>...` |
-| "Is it searchable yet?" | `pipeshub status <collectionId>` every 15–30 s until `done` is true; name any `failed` files and their `reason` |
+| "Is it searchable yet?" | `pipeshub status <collectionId>` every 15–30 s until `done` is true, or stop if the answer has no `done` and follow its `note`; name any `failed` files and their `reason` |
 | "Connect our Jira / Drive / Slack" | `pipeshub connect <connector>` and give the person the `url`. Only they can sign in to it |
-| "Index our docs site" / a website | `pipeshub add-web <url>`, then `pipeshub status <connectorId>` until `done` |
+| "Index our docs site" / a website | `pipeshub add-web <url>`, then `pipeshub status <connectorId>` until `done`, as above |
 
 `collection create`, `upload` and `add-web` wait for the person's approval:
 they write into the organization's PipesHub, `upload` sends files from this
