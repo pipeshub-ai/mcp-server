@@ -7,6 +7,7 @@ import process from "node:process";
 import { buildContext } from "./cli.js";
 import { serveCommand } from "./cli/serve/command.js";
 import { startCommand } from "./cli/start/command.js";
+import { VERSION } from "../lib/version.generated.js";
 
 const routes = buildRouteMap({
   routes: {
@@ -21,7 +22,7 @@ const routes = buildRouteMap({
 export const app = buildApplication(routes, {
   name: "mcp",
   versionInfo: {
-    currentVersion: "0.0.4",
+    currentVersion: VERSION,
   },
 });
 

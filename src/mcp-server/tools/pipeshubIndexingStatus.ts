@@ -30,7 +30,7 @@ const args = {
 type Node = { id?: string; name?: string; indexingStatus?: string | null; reason?: string | null; isInternal?: boolean };
 
 type Listing =
-  | { ok: true; records: object[]; hasNext: boolean; nextCursor?: string }
+  | { ok: true; records: object[]; preparing: boolean; hasNext: boolean; nextCursor?: string }
   | { ok: false; result: CallToolResult };
 
 /** One page of the matching records, without internal ones (a crawl's folder placeholders). */
@@ -44,15 +44,18 @@ async function listRecords(
   if (!r.ok) return { ok: false, result: errorResult(`Indexing status: ${r.error.message}`) };
   const httpErr = await httpErrorResult(r.value, "Indexing status");
   if (httpErr) return { ok: false, result: httpErr };
-  const body = await readJson<{ items?: Node[]; pagination?: { hasNext?: boolean; nextCursor?: string | null } }>(
-    r.value,
-    "Indexing status",
-  );
+  const body = await readJson<{
+    items?: Node[];
+    preparing?: boolean;
+    pagination?: { hasNext?: boolean; nextCursor?: string | null };
+  }>(r.value, "Indexing status");
   if (!body.ok) return { ok: false, result: body.result };
   const page = body.value.items ?? [];
   const { hasNext, nextCursor } = body.value.pagination ?? {};
   return {
     ok: true,
+    // The server's copy of the source is not finished: an empty page that names nothing.
+    preparing: body.value.preparing === true,
     records: page.filter((n) => n.isInternal !== true).map((n) => ({
       recordId: n.id,
       name: n.name,
@@ -76,7 +79,7 @@ async function findRecords(
   kbId: string,
   indexingStatus: readonly string[],
   signal: AbortSignal,
-): Promise<{ ok: true; records: object[]; complete: boolean } | { ok: false; result: CallToolResult }> {
+): Promise<{ ok: true; records: object[]; complete: boolean; preparing: boolean } | { ok: false; result: CallToolResult }> {
   let cursor: string | undefined;
   for (let page = 0; page < SCAN_MAX_PAGES; page++) {
     const r = await listRecords(
@@ -86,13 +89,15 @@ async function findRecords(
       signal,
     );
     if (!r.ok) return r;
+    // An empty page of a source still being prepared says nothing about its records.
+    if (r.preparing) return { ok: true, records: [], complete: false, preparing: true };
     if (r.records.length > 0 || !r.hasNext) {
-      return { ok: true, records: r.records.slice(0, MAX_LISTED), complete: true };
+      return { ok: true, records: r.records.slice(0, MAX_LISTED), complete: true, preparing: false };
     }
     if (!r.nextCursor) break;
     cursor = r.nextCursor;
   }
-  return { ok: true, records: [], complete: false };
+  return { ok: true, records: [], complete: false, preparing: false };
 }
 
 type Stats = { total: number; byStatus: Record<string, number> };
@@ -129,6 +134,8 @@ export const COUNTS_WITHHELD_NOTE =
   + "leaves out part of the source. So total, pendingCount and failedCount are left out. "
   + "`pending` and `failed` list the records you can open (25 at most each).";
 
+const PREPARING_NOTE =
+  "The source is still being prepared, so its records cannot be named yet. Ask again in a moment.";
 const NO_RECORDS_NOTE = "No records yet: an upload or a crawl may still be adding them. Keep polling.";
 const NONE_VISIBLE_NOTE =
   "No records you can open yet: an upload or a crawl may still be adding them. Keep polling.";
@@ -163,33 +170,44 @@ async function answerWithoutCounts(
   firstPending: { records: object[]; hasNext: boolean },
   failed: object[],
   syncing: boolean,
+  preparingFirst: boolean,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
   let pending = firstPending.records;
   let done: boolean | undefined = false;
   let note = "";
-  if (pending.length === 0 && !syncing) {
+  let preparing = preparingFirst;
+  if (pending.length === 0 && !syncing && !preparing) {
     const more = firstPending.hasNext
       ? await findRecords(client, id, PENDING, signal)
-      : { ok: true as const, records: [], complete: true };
+      : { ok: true as const, records: [], complete: true, preparing: false };
     if (!more.ok) return more.result;
     pending = more.records;
-    if (!more.complete) {
+    if (more.preparing) {
+      preparing = true;
+    } else if (!more.complete) {
       done = undefined;
       note = DONE_UNKNOWN_NOTE;
     } else if (pending.length === 0) {
       // Nothing pending is also what an empty source looks like, before its first record is stored.
       const settled = failed.length > 0
-        ? { ok: true as const, records: failed, complete: true }
+        ? { ok: true as const, records: failed, complete: true, preparing: false }
         : await findRecords(client, id, SETTLED, signal);
       if (!settled.ok) return settled.result;
-      done = settled.records.length > 0 ? true : settled.complete ? false : undefined;
-      if (done !== true) note = settled.complete ? NONE_VISIBLE_NOTE : DONE_UNKNOWN_NOTE;
+      preparing = settled.preparing;
+      done = preparing ? false : settled.records.length > 0 ? true : settled.complete ? false : undefined;
+      if (done !== true && !preparing) note = settled.complete ? NONE_VISIBLE_NOTE : DONE_UNKNOWN_NOTE;
     }
+  }
+  // Its records cannot be named yet, so nothing pending proves nothing: keep polling, as the counted answer says.
+  if (preparing) {
+    done = false;
+    note = PREPARING_NOTE;
   }
   return jsonResult({
     ...(done === undefined ? {} : { done }),
     ...(syncing ? { syncing: true } : {}),
+    ...(preparing ? { preparing: true } : {}),
     pending,
     failed,
     note: note ? `${COUNTS_WITHHELD_NOTE} ${note}` : COUNTS_WITHHELD_NOTE,
@@ -237,21 +255,25 @@ stop polling and read \`note\`.`,
     if (!pending.ok) return pending.result;
     if (!failed.ok) return failed.result;
     if (stats.stats === null) {
-      return answerWithoutCounts(client, args.collectionId, pending, failed.records, syncing, ctx.signal);
+      return answerWithoutCounts(
+        client, args.collectionId, pending, failed.records, syncing, pending.preparing || failed.preparing, ctx.signal,
+      );
     }
     const { total, byStatus } = stats.stats;
     const pendingCount = sum(byStatus, PENDING);
+    const preparing = pending.preparing || failed.preparing;
     return jsonResult({
       // Nothing stored is not done: a crawl stores its first page some time after it
       // starts, and while it runs it may store more after these are indexed.
       done: total > 0 && pendingCount === 0 && !syncing,
       ...(syncing ? { syncing: true } : {}),
+      ...(preparing ? { preparing: true } : {}),
       total,
       pendingCount,
       failedCount: sum(byStatus, FAILED),
       pending: pending.records,
       failed: failed.records,
-      ...(total === 0 ? { note: NO_RECORDS_NOTE } : {}),
+      ...(preparing ? { note: PREPARING_NOTE } : total === 0 ? { note: NO_RECORDS_NOTE } : {}),
     });
   },
 };

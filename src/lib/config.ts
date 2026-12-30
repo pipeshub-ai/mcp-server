@@ -7,6 +7,7 @@ import { HTTPClient } from "./http.js";
 import { Logger } from "./logger.js";
 import { RetryConfig } from "./retries.js";
 import { Params, pathToFunc } from "./url.js";
+import { VERSION } from "./version.generated.js";
 
 /**
  * Contains the list of servers available to the SDK
@@ -107,7 +108,7 @@ function instanceServerURL(template: string, instanceURL: string): URL {
 export const SDK_METADATA = {
   language: "typescript",
   openapiDocVersion: "1.0.0",
-  sdkVersion: "0.0.4",
+  sdkVersion: VERSION,
   genVersion: "2.846.1",
-  userAgent: "speakeasy-sdk/mcp-typescript 0.0.4 2.846.1 1.0.0 mcp",
+  userAgent: `speakeasy-sdk/mcp-typescript ${VERSION} 2.846.1 1.0.0 mcp`,
 } as const;

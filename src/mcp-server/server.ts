@@ -13,6 +13,7 @@ import { pipeshubInstructions, SHOW_CITATIONS_STEP } from "./instructions.js";
 import { PipeshubCore } from "../core.js";
 import { bindNewRequestId } from "../hooks/request-context.js";
 import { SDKOptions } from "../lib/config.js";
+import { VERSION } from "../lib/version.generated.js";
 import type { ConsoleLogger } from "./console-logger.js";
 import { stderrDebugLogger } from "./debug-logger.js";
 import { createRegisterPrompt } from "./prompts.js";
@@ -168,7 +169,7 @@ export function createMCPServer(deps: {
   const server = new McpServer(
     {
       name: "pipeshub-mcp",
-      version: "0.0.4",
+      version: VERSION,
     },
     {
       instructions: pipeshubInstructions({ chat, actions }),

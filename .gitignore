@@ -38,5 +38,6 @@ coverage/
 # TypeScript
 *.tsbuildinfo
 
-# Built by `npm run build` from src/mcp-app/
+# Built by `npm run build` from src/mcp-app/ and package.json
 src/mcp-server/citation-viewer-html.generated.ts
+src/lib/version.generated.ts

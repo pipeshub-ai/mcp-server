@@ -1,6 +1,6 @@
 {
   "name": "@pipeshub-ai/mcp",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "mcpName": "io.github.pipeshub-ai/mcp",
   "repository": {
     "type": "git",
@@ -30,7 +30,8 @@
     "zod": "^4.0.0"
   },
   "overrides": {
-    "@modelcontextprotocol/sdk": "^1.32.0"
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "@hono/node-server": "^1.19.20"
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "^1.2.0",

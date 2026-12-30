@@ -15,12 +15,15 @@ const recs = (n: number, indexingStatus: string, isInternal = false): Rec[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${indexingStatus}-${isInternal ? "folder" : "r"}-${i}`, indexingStatus, isInternal }));
 
 /** A server that pages as Knowledge Hub does: filters by status only, and `nextCursor` names the next page. */
-function core(stats: () => Response, records: Rec[] = recs(1, "COMPLETED"), listings: URL[] = [], cursors = true) {
+function core(
+  stats: () => Response, records: Rec[] = recs(1, "COMPLETED"), listings: URL[] = [], cursors = true, preparing = false,
+) {
   const fetcher = async (input: RequestInfo | URL) => {
     const url = new URL((input as Request).url);
     if (url.pathname === `/api/v1/connectors/${KB}`) return Response.json({ success: true, connector: { status: "IDLE" } });
     if (url.pathname === `/api/v1/connectors/${KB}/stats`) return stats();
     listings.push(url);
+    if (preparing) return Response.json({ items: [], pagination: { hasNext: false }, preparing: true });
     const q = url.searchParams;
     const limit = Number(q.get("limit"));
     const start = Number(q.get("cursor") ?? 0);
@@ -116,5 +119,14 @@ describe("pipeshub_indexing_status: done without counts", () => {
     const { body, listings } = await ask([...recs(450, "NOT_STARTED", true), ...recs(1, "COMPLETED")], false);
     expect("done" in body).toBe(false);
     expect(listings).toHaveLength(3);
+  });
+
+  // While the server's copy of the source is not finished every listing is empty: that is not "nothing pending".
+  test("a source still being prepared is not done, and says so", async () => {
+    const out = await tool$pipeshubIndexingStatus.tool(core(withheld, [], [], true, true), { collectionId: KB }, ctx());
+    const body = JSON.parse(textOf(out));
+    expect(body).toMatchObject({ done: false, preparing: true, pending: [], failed: [] });
+    expect(body.note).toContain(COUNTS_WITHHELD_NOTE);
+    expect(body.note).toContain("still being prepared");
   });
 });

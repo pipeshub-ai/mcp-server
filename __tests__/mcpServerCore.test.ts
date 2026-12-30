@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import pkg from "../package.json";
 import { PipeshubCore } from "../src/core.js";
 import { RequestIDHook } from "../src/hooks/requestid.js";
+import { SDK_METADATA } from "../src/lib/config.js";
 import { HTTPClient } from "../src/lib/http.js";
 import { createConsoleLogger } from "../src/mcp-server/console-logger.js";
 import type { MCPScope } from "../src/mcp-server/scopes.js";
@@ -85,6 +87,14 @@ const text = (res: unknown): string =>
   ((res as { content: Array<{ type: string; text?: string }> }).content)
     .map((c) => c.text ?? "")
     .join("\n");
+
+test("clients and the backend are told this package's version", async () => {
+  const { client } = await connect();
+  expect(client.getServerVersion()).toEqual({ name: "pipeshub-mcp", version: pkg.version });
+  // PipesHub counts MCP calls by the version in this position (pipeshub-ai, request-client.utils.ts).
+  expect(SDK_METADATA.userAgent).toMatch(/^speakeasy-sdk\/mcp-\S+ \S+ \S+ \S+ \S+$/);
+  expect(SDK_METADATA.userAgent.split(" ")[1]).toBe(pkg.version);
+});
 
 describe("createMCPServer tool registration", () => {
   test("registers the curated tools in their discovery order", async () => {
