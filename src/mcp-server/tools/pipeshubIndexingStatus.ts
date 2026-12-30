@@ -100,7 +100,7 @@ async function findRecords(
   return { ok: true, records: [], complete: false, preparing: false };
 }
 
-type Stats = { total: number; byStatus: Record<string, number> };
+type Stats = { total: number; byStatus: Record<string, number>; collection: boolean | undefined };
 
 /**
  * `GET /connectors/{id}/stats`: the same counts the source's settings page shows.
@@ -118,14 +118,24 @@ async function sourceStats(
     await r.value.body?.cancel();
     return { ok: true, stats: null };
   }
-  const body = await readJson<{ data?: { stats?: { total?: number; indexingStatus?: Record<string, number> } } }>(
+  const body = await readJson<{
+    data?: { origin?: string; stats?: { total?: number; indexingStatus?: Record<string, number> } };
+  }>(
     r.value,
     "Indexing status",
   );
   if (!body.ok) return { ok: false, result: body.result };
   const stats = body.value.data?.stats;
   if (typeof stats?.total !== "number") return { ok: false, result: errorResult("Indexing status: the response carried no counts.") };
-  return { ok: true, stats: { total: stats.total, byStatus: stats.indexingStatus ?? {} } };
+  const origin = body.value.data?.origin;
+  return {
+    ok: true,
+    stats: {
+      total: stats.total,
+      byStatus: stats.indexingStatus ?? {},
+      collection: origin === "COLLECTION" ? true : origin === "CONNECTOR" ? false : undefined,
+    },
+  };
 }
 
 /** Said when the stats route withholds the counts from this caller. */
@@ -142,22 +152,30 @@ const NONE_VISIBLE_NOTE =
 const DONE_UNKNOWN_NOTE =
   "Whether indexing is finished could not be determined, so `done` is left out: the source holds too many "
   + "internal folder records to look past. Stop polling; search it, or ask one of its managers.";
+const SYNC_UNKNOWN_NOTE =
+  "Whether the source is still syncing could not be read, so `done` is left out: a crawl may still be adding "
+  + "records. Stop polling and search what is indexed.";
 
 /** A connector in these states may store more records (a crawl writes pages in batches). */
 const RUNNING = new Set(["QUEUED", "SYNCING", "FULL_SYNCING"]);
 
 /**
- * Whether the source is still syncing. Any failure (a collection, or a token
- * without connector:read) answers false, leaving the record counts in charge.
+ * `absent`: no connector by this id for this caller (a 404), which is what a
+ * collection answers. `unknown`: the read was refused (a token without
+ * connector:read) or failed, so the source may still be syncing.
  */
-async function stillSyncing(client: PipeshubCore, id: string, signal: AbortSignal): Promise<boolean> {
+type SyncState = "syncing" | "idle" | "absent" | "unknown";
+
+async function syncState(client: PipeshubCore, id: string, signal: AbortSignal): Promise<SyncState> {
   const r = await connectorGetInstance(client, id, { fetchOptions: { signal } });
-  if (!r.ok || !r.value.ok) {
-    if (r.ok) await r.value.body?.cancel();
-    return false;
+  if (!r.ok) return "unknown";
+  if (!r.value.ok) {
+    await r.value.body?.cancel();
+    return r.value.status === 404 ? "absent" : "unknown";
   }
   const body = await readJson<{ connector?: { status?: string | null } }>(r.value, "Indexing status");
-  return body.ok && RUNNING.has(body.value.connector?.status ?? "");
+  if (!body.ok) return "unknown";
+  return RUNNING.has(body.value.connector?.status ?? "") ? "syncing" : "idle";
 }
 
 const sum = (byStatus: Record<string, number>, statuses: readonly string[]) =>
@@ -169,7 +187,7 @@ async function answerWithoutCounts(
   id: string,
   firstPending: { records: object[]; hasNext: boolean },
   failed: object[],
-  syncing: boolean,
+  state: SyncState,
   preparingFirst: boolean,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
@@ -177,6 +195,7 @@ async function answerWithoutCounts(
   let done: boolean | undefined = false;
   let note = "";
   let preparing = preparingFirst;
+  const syncing = state === "syncing";
   if (pending.length === 0 && !syncing && !preparing) {
     const more = firstPending.hasNext
       ? await findRecords(client, id, PENDING, signal)
@@ -203,6 +222,10 @@ async function answerWithoutCounts(
   if (preparing) {
     done = false;
     note = PREPARING_NOTE;
+  } else if (done === true && state === "unknown") {
+    // Not `done: false`: the read keeps failing, so a caller would poll a finished source for ever.
+    done = undefined;
+    note = SYNC_UNKNOWN_NOTE;
   }
   return jsonResult({
     ...(done === undefined ? {} : { done }),
@@ -245,27 +268,34 @@ stop polling and read \`note\`.`,
   args,
   outputSchema,
   tool: async (client, args, ctx) => {
-    const [stats, pending, failed, syncing] = await Promise.all([
+    const [stats, pending, failed, state] = await Promise.all([
       sourceStats(client, args.collectionId, ctx.signal),
       listRecords(client, args.collectionId, { limit: MAX_LISTED, indexingStatus: PENDING }, ctx.signal),
       listRecords(client, args.collectionId, { limit: MAX_LISTED, indexingStatus: FAILED }, ctx.signal),
-      stillSyncing(client, args.collectionId, ctx.signal),
+      syncState(client, args.collectionId, ctx.signal),
     ]);
     if (!stats.ok) return stats.result;
     if (!pending.ok) return pending.result;
     if (!failed.ok) return failed.result;
     if (stats.stats === null) {
       return answerWithoutCounts(
-        client, args.collectionId, pending, failed.records, syncing, pending.preparing || failed.preparing, ctx.signal,
+        client, args.collectionId, pending, failed.records, state, pending.preparing || failed.preparing, ctx.signal,
       );
     }
-    const { total, byStatus } = stats.stats;
+    const { total, byStatus, collection } = stats.stats;
     const pendingCount = sum(byStatus, PENDING);
     const preparing = pending.preparing || failed.preparing;
+    // A collection never syncs. A connector's stats with no connector behind them is one this caller cannot see.
+    const known: SyncState = collection === true ? "idle"
+      : state === "absent" ? (collection === false ? "unknown" : "idle")
+      : state;
+    const syncing = known === "syncing";
+    // Nothing stored is not done: a crawl stores its first page some time after it
+    // starts, and while it runs it may store more after these are indexed.
+    const done = total > 0 && pendingCount === 0 && !syncing;
+    const stateUnread = done && known === "unknown";
     return jsonResult({
-      // Nothing stored is not done: a crawl stores its first page some time after it
-      // starts, and while it runs it may store more after these are indexed.
-      done: total > 0 && pendingCount === 0 && !syncing,
+      ...(stateUnread ? {} : { done }),
       ...(syncing ? { syncing: true } : {}),
       ...(preparing ? { preparing: true } : {}),
       total,
@@ -273,7 +303,10 @@ stop polling and read \`note\`.`,
       failedCount: sum(byStatus, FAILED),
       pending: pending.records,
       failed: failed.records,
-      ...(preparing ? { note: PREPARING_NOTE } : total === 0 ? { note: NO_RECORDS_NOTE } : {}),
+      ...(preparing ? { note: PREPARING_NOTE }
+        : total === 0 ? { note: NO_RECORDS_NOTE }
+        : stateUnread ? { note: SYNC_UNKNOWN_NOTE }
+        : {}),
     });
   },
 };

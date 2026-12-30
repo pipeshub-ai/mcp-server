@@ -187,12 +187,13 @@ describe("pipeshub_indexing_status", () => {
     reasons: Record<string, string> = {},
     internal = 0,
     connector: Response | (() => Response) = () => Response.json({ success: true, connector: { status: "IDLE" } }),
+    origin?: "COLLECTION" | "CONNECTOR",
   ) {
     return client((_req, seen) => {
       if (seen.path === `/api/v1/connectors/${KB}`) return typeof connector === "function" ? connector() : connector;
       if (seen.path === `/api/v1/connectors/${KB}/stats`) {
         const total = Object.values(counts).reduce((a, b) => a + b, 0);
-        return Response.json({ success: true, data: { stats: { total, indexingStatus: counts } } });
+        return Response.json({ success: true, data: { ...(origin ? { origin } : {}), stats: { total, indexingStatus: counts } } });
       }
       const q = new URLSearchParams(seen.search);
       const wanted = q.get("indexingStatus")?.split(",");
@@ -290,12 +291,48 @@ describe("pipeshub_indexing_status", () => {
     expect(out).toMatchObject({ done: false, syncing: true, total: 10, pendingCount: 0 });
   });
 
-  test("a refused sync-state check (a collection, or no connector:read) leaves the counts in charge", async () => {
-    const { core } = collection({ COMPLETED: 3 }, {}, 0, () =>
-      Response.json({ error: { message: "Insufficient scope. Required: connector:read" } }, { status: 403 }));
+  const noScope = () => Response.json({ error: { message: "Insufficient scope. Required: connector:read" } }, { status: 403 });
+  const notFound = () => Response.json({ error: { message: "Not found" } }, { status: 404 });
+
+  test("a collection is done on its counts, whatever its sync-state check answers", async () => {
+    for (const connector of [noScope, notFound, () => new Response("bad gateway", { status: 502 })]) {
+      const { core } = collection({ COMPLETED: 3 }, {}, 0, connector, "COLLECTION");
+      const out = jsonOf(await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx()));
+      expect(out).toMatchObject({ done: true, total: 3 });
+      expect(out.syncing).toBeUndefined();
+      expect(out.note).toBeUndefined();
+    }
+  });
+
+  test("no connector behind the id (a collection on a server that does not name the origin) is done on its counts", async () => {
+    const { core } = collection({ COMPLETED: 3 }, {}, 0, notFound);
     const out = jsonOf(await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx()));
     expect(out).toMatchObject({ done: true, total: 3 });
-    expect(out.syncing).toBeUndefined();
+  });
+
+  // An outage is never an absence: an unread sync state may hide a crawl still storing pages.
+  test("a connector whose sync state cannot be read leaves done out and says why, rather than polling for ever", async () => {
+    const cases: Array<[string, () => Response, "CONNECTOR" | undefined]> = [
+      ["refused (no connector:read)", noScope, "CONNECTOR"],
+      ["refused, origin not named", noScope, undefined],
+      ["failed", () => new Response("bad gateway", { status: 502 }), "CONNECTOR"],
+      ["hidden (404 on a connector's id)", notFound, "CONNECTOR"],
+      ["unreadable body", () => new Response("not json", { status: 200 }), "CONNECTOR"],
+    ];
+    for (const [name, connector, origin] of cases) {
+      const { core } = collection({ COMPLETED: 3 }, {}, 0, connector, origin);
+      const out = jsonOf(await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx()));
+      expect({ name, hasDone: "done" in out }).toEqual({ name, hasDone: false });
+      expect(out).toMatchObject({ total: 3, pendingCount: 0 });
+      expect(out.note).toContain("could not be read");
+    }
+  });
+
+  test("an unread sync state does not hide records still pending", async () => {
+    const { core } = collection({ COMPLETED: 3, QUEUED: 1 }, {}, 0, noScope, "CONNECTOR");
+    const out = jsonOf(await tool$pipeshubIndexingStatus.tool(core, { collectionId: KB }, ctx()));
+    expect(out).toMatchObject({ done: false, pendingCount: 1 });
+    expect(out.note).toBeUndefined();
   });
 
   test("nothing stored yet is not done, so a crawl that just started is polled again", async () => {

@@ -15,12 +15,14 @@ const recs = (n: number, indexingStatus: string, isInternal = false): Rec[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${indexingStatus}-${isInternal ? "folder" : "r"}-${i}`, indexingStatus, isInternal }));
 
 /** A server that pages as Knowledge Hub does: filters by status only, and `nextCursor` names the next page. */
+const idle = () => Response.json({ success: true, connector: { status: "IDLE" } });
 function core(
   stats: () => Response, records: Rec[] = recs(1, "COMPLETED"), listings: URL[] = [], cursors = true, preparing = false,
+  instance: () => Response = idle,
 ) {
   const fetcher = async (input: RequestInfo | URL) => {
     const url = new URL((input as Request).url);
-    if (url.pathname === `/api/v1/connectors/${KB}`) return Response.json({ success: true, connector: { status: "IDLE" } });
+    if (url.pathname === `/api/v1/connectors/${KB}`) return instance();
     if (url.pathname === `/api/v1/connectors/${KB}/stats`) return stats();
     listings.push(url);
     if (preparing) return Response.json({ items: [], pagination: { hasNext: false }, preparing: true });
@@ -128,5 +130,43 @@ describe("pipeshub_indexing_status: done without counts", () => {
     expect(body).toMatchObject({ done: false, preparing: true, pending: [], failed: [] });
     expect(body.note).toContain(COUNTS_WITHHELD_NOTE);
     expect(body.note).toContain("still being prepared");
+  });
+
+  // An outage is never an absence: a refused or failed sync-state read may hide a crawl still storing pages.
+  test("a sync state that cannot be read leaves done out and says so, never done: false", async () => {
+    const unread: Array<[string, () => Response]> = [
+      ["refused (no connector:read)", () => Response.json({ error: { message: "Insufficient scope" } }, { status: 403 })],
+      ["failed", () => new Response("bad gateway", { status: 502 })],
+      ["unreadable body", () => new Response("not json", { status: 200 })],
+    ];
+    for (const [name, instance] of unread) {
+      const out = await tool$pipeshubIndexingStatus.tool(
+        core(withheld, recs(3, "COMPLETED"), [], true, false, instance), { collectionId: KB }, ctx(),
+      );
+      const body = JSON.parse(textOf(out));
+      expect({ name, hasDone: "done" in body }).toEqual({ name, hasDone: false });
+      expect(body.note).toContain(COUNTS_WITHHELD_NOTE);
+      expect(body.note).toContain("could not be read");
+      expect(body.note).toContain("Stop polling");
+    }
+  });
+
+  test("an unread sync state keeps a pending record not done", async () => {
+    const instance = () => Response.json({ error: { message: "Insufficient scope" } }, { status: 403 });
+    const out = await tool$pipeshubIndexingStatus.tool(
+      core(withheld, [...recs(1, "QUEUED"), ...recs(3, "COMPLETED")], [], true, false, instance), { collectionId: KB }, ctx(),
+    );
+    const body = JSON.parse(textOf(out));
+    expect(body.done).toBe(false);
+    expect(body.note).not.toContain("could not be read");
+  });
+
+  // A collection is not a connector: its sync-state read is a 404, and it never syncs.
+  test("no connector behind the id (a collection) is done on the records alone", async () => {
+    const instance = () => Response.json({ error: { message: "Not found" } }, { status: 404 });
+    const out = await tool$pipeshubIndexingStatus.tool(
+      core(withheld, recs(3, "COMPLETED"), [], true, false, instance), { collectionId: KB }, ctx(),
+    );
+    expect(JSON.parse(textOf(out))).toMatchObject({ done: true, note: COUNTS_WITHHELD_NOTE });
   });
 });
