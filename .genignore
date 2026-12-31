@@ -38,3 +38,6 @@ src/mcp-server/scopes.ts
 # empty when the host turns chat actions off.
 src/models/createconversationrequest.ts
 src/models/addmessagerequest.ts
+
+# Hand-maintained: the logo sent as serverInfo.icons.
+src/mcp-server/icons.ts
