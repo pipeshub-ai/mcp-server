@@ -102,6 +102,13 @@ function recordLines(r: any, n: number): string[] {
   if (str(r?.parent)) out.push(`${INDENT}parent: ${str(r.parent)}`);
   if (str(r?.webUrl)) out.push(`${INDENT}webUrl: ${str(r.webUrl)}`);
   if (str(r?.status)) out.push(`${INDENT}status: ${str(r.status)}`);
+  const details = Array.isArray(r?.details) ? r.details.map(str).filter(Boolean) : [];
+  // Under a label of their own and indented further, so a detail can never read
+  // as one of the record's fields ("recordId: …", "webUrl: …").
+  if (details.length > 0) {
+    out.push(`${INDENT}details:`);
+    for (const d of details) out.push(PASSAGE_INDENT + d);
+  }
   const links = Array.isArray(r?.links) ? r.links.map(str).filter(Boolean) : [];
   if (links.length > 0) {
     const found = num(r?.linksFound);

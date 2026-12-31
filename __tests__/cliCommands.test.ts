@@ -217,6 +217,27 @@ describe("search", () => {
     });
   });
 
+  test("a record's details are passed on, and left out when there are none", async () => {
+    mcp.reply("pipeshub_search", textReply({
+      records: [
+        {
+          recordId: "r1", recordName: "Fix", webUrl: "https://x/r1", score: 0.9,
+          details: ["Fix version: 4.2", "Branch: main"], passagesFound: 1, passages: [{ text: "first" }],
+        },
+        {
+          recordId: "r2", recordName: "Plan", webUrl: "https://x/r2", score: 0.8,
+          passagesFound: 1, passages: [{ text: "second" }],
+        },
+      ],
+    }));
+
+    const out = await search(ctx(), "q", 10, [], []);
+    const records = (out.payload as any).records;
+
+    expect(records[0].details).toEqual(["Fix version: 4.2", "Branch: main"]);
+    expect(records[1]).not.toHaveProperty("details");
+  });
+
   test("empty filters are left out of the request rather than sent as []", async () => {
     mcp.reply("pipeshub_search", textReply({ hits: [] }));
     await search(ctx(), "q", 10, [], []);
