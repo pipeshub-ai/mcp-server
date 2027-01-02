@@ -426,9 +426,10 @@ Before answering, check each part of the question against what you read.
 
 Returns text, one numbered entry per record, best first: name,
 \`recordId\`, type, source dates, \`parent\`, \`webUrl\`, a ticket's or PR's
-\`status\`, linked records (\`links\`), up to 3 passages (\`> \`) of
-\`passagesFound\`; a timeline, 1 passage and each period's best records
-first. Stays under 20,000 characters (timeline: 12,000); if cut, call
+\`status\`, linked records (\`links\`), the record's summary as
+\`record context\` when search found it, and up to 3 passages (\`> \`) of
+\`passagesFound\` that name a place; a timeline, 1 passage and each
+period's best records first. Stays under 20,000 characters (timeline: 12,000); if cut, call
 again with \`offset\` set to \`nextOffset\`.`,
   scopes: ["read"],
   annotations: {

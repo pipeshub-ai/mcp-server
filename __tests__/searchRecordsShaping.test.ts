@@ -16,6 +16,7 @@ import {
   SEARCH_RESULT_MAX_CHARS,
 } from "../src/mcp-server/tools/_searchResults.js";
 import { SNIPPET_MAX_CHARS } from "../src/mcp-server/tools/_helpers.js";
+import { searchResultText } from "../src/mcp-server/tools/_searchText.js";
 
 // A search for ten records used to return one hit per passage. A match inside
 // a thread or a pull request brought back every passage of it, so the median
@@ -52,6 +53,42 @@ function client(bodies: unknown[], token = "t") {
 const ctx = () => ({ signal: new AbortController().signal }) as never;
 const jsonOf = (r: { content: Array<{ text?: string }> }) =>
   JSON.parse(r.content.map((c) => c.text ?? "").join(""));
+
+describe("a record's summary is its context, not one of its passages", () => {
+  // A workbook whose whole-file summary ranks first, then three rows.
+  const md = (extra: Record<string, unknown>) => ({ recordId: "wb", recordName: "stock.xlsx", extension: "xlsx", ...extra });
+  const workbook = [
+    { content: "This workbook lists bins and parts by sheet.", score: 0.67,
+      metadata: md({ blockType: "record_summary", pageNum: [null], blockNum: null }) },
+    { content: "Sheet Bins: Whitlow bearing is in bin W-4.", score: 0.17, metadata: md({ blockType: "table_row", blockNum: [4], sheetNum: 2 }) },
+    { content: "Sheet Stores: Rosemere bearing is in bin R-9.", score: 0.11, metadata: md({ blockType: "table_row", blockNum: [9], sheetNum: 1 }) },
+    { content: "Sheet Bins: the Quillon gasket is in bin Q-2.", score: 0.1, metadata: md({ blockType: "table_row", blockNum: [2], sheetNum: 2 }) },
+    { content: "Sheet Stores lists 40 parts.", score: 0.09, metadata: md({ blockType: "table", sheetNum: 1 }) },
+  ];
+
+  test("the summary ranked first leaves every located slot to rows", () => {
+    const [entry] = groupSearchResults(workbook, []);
+    expect(entry!.context!.map((p) => p.text)).toEqual(["This workbook lists bins and parts by sheet."]);
+    expect(entry!.context![0]!.cite).toBe("wb....");
+    expect(entry!.passages.map((p) => p.cite)).toEqual(["wb..4.2.", "wb..9.1.", "wb..2.2."]);
+    expect(entry!.passagesFound).toBe(5);
+    const text = searchResultText({ records: [entry] });
+    expect(text).toContain("record context (about the whole record, not a place in it):\n   > This workbook lists");
+    expect(text).toContain("passages: 3 shown of passagesFound 5");
+  });
+
+  test("a sheet's summary (a sheet, no row) is context too, and only one context passage is shown", () => {
+    const [entry] = groupSearchResults([workbook[4]!, workbook[0]!, workbook[1]!], []);
+    expect(entry!.context!.length).toBe(1);
+    expect(entry!.passages.map((p) => p.cite)).toEqual(["wb..4.2."]);
+  });
+
+  test("a hit that does not say its block type is judged as before", () => {
+    const [entry] = groupSearchResults([hit("a", "no place named", 0.5)], []);
+    expect(entry!.context).toBeUndefined();
+    expect(entry!.passages.length).toBe(1);
+  });
+});
 
 describe("one entry per record", () => {
   test("a record's best passages come first, nearest the match on a tie", () => {
