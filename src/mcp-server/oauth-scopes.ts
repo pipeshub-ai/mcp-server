@@ -44,7 +44,7 @@ const TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   pipeshub_agents: ["agent:read"],
   // GET /connectors/record/:id/content (connector:read).
   pipeshub_show_citations: ["connector:read"],
-  // GET /knowledgeBase/stream/record/:id (kb:read).
+  // GET /knowledgeBase/record/:id and /knowledgeBase/stream/record/:id (kb:read).
   pipeshub_preview_record: ["kb:read"],
 };
 

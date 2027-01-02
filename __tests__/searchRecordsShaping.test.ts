@@ -30,10 +30,12 @@ function hit(recordId: string, text: string, score: number, extra: Record<string
 }
 
 /** A client that answers every search with the next body, and counts calls. */
-function client(bodies: unknown[], token = "t") {
+function client(bodies: unknown[], token = "t", recordStatus: (recordId: string) => number = () => 200) {
   let calls = 0;
   const fetcher = async (input: RequestInfo | URL) => {
     const url = (input as Request).url;
+    const recordId = /\/knowledgeBase\/record\/([^/]+)$/.exec(url)?.[1];
+    if (recordId) return Response.json({}, { status: recordStatus(recordId) });
     if (!url.endsWith("/search")) return Response.json({});
     const body = bodies[Math.min(calls, bodies.length - 1)];
     calls++;
@@ -402,6 +404,25 @@ describe("pipeshub_search", () => {
     expect(second.records[0].recordId).toBe(`rec-${first.nextOffset}`);
     const seen = [...first.records, ...second.records].map((r: { recordId: string }) => r.recordId);
     expect(new Set(seen).size).toBe(seen.length);
+  });
+
+  test.each([403, 404, 500])("the search runs again when a record on the next page answers %d", async (status) => {
+    const without = structuredClone(big);
+    let gone = "";
+    const { core, searches } = client([big, without], "t", (id) => id === gone ? status : 200);
+    const first = jsonOf(await tool$pipeshubSearch.tool(core, { query: "deploy" } as never, ctx()));
+    gone = `rec-${first.nextOffset}`;
+    without.searchResponse.searchResults = without.searchResponse.searchResults
+      .filter((r: { metadata: { recordId: string } }) => r.metadata.recordId !== gone);
+
+    const second = jsonOf(await tool$pipeshubSearch.tool(core, {
+      query: "deploy",
+      offset: first.nextOffset,
+    } as never, ctx()));
+
+    expect(searches()).toBe(2);
+    expect(second.records.map((r: { recordId: string }) => r.recordId)).not.toContain(gone);
+    expect(second.notes.join(" ")).toContain("the search ran again");
   });
 
   test("another caller's offset never reads someone else's results", async () => {
