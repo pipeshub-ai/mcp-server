@@ -4,7 +4,7 @@ import { join } from "node:path";
 import * as z from "zod";
 import { createConsoleLogger } from "../src/mcp-server/console-logger.js";
 import { createMCPServer } from "../src/mcp-server/server.js";
-import { PIPESHUB_INSTRUCTIONS, pipeshubInstructions } from "../src/mcp-server/instructions.js";
+import { PIPESHUB_INSTRUCTIONS, pipeshubInstructions, SHOW_CITATIONS_STEP } from "../src/mcp-server/instructions.js";
 import { CHAT_ENV } from "../src/mcp-server/chat-setting.js";
 import { tool$pipeshubAgents } from "../src/mcp-server/tools/pipeshubAgents.js";
 import { tool$pipeshubChat } from "../src/mcp-server/tools/pipeshubChat.js";
@@ -110,7 +110,7 @@ describe("tool descriptions", () => {
     expect(PIPESHUB_INSTRUCTIONS.replace(/\s+/g, " "))
       .toContain("Actions are on unless an admin has turned them off");
     expect(PIPESHUB_INSTRUCTIONS.replace(/\s+/g, " "))
-      .toContain("Ask it questions, and never ask it to write unless the user asked");
+      .toContain("never ask it to write unless the user asked");
     expect(tool$pipeshubChat.annotations?.destructiveHint).toBe(true);
   });
 
@@ -268,6 +268,8 @@ describe("descriptions say what the tools actually return", () => {
     expect(desc).toContain("`Related` lists only links recorded inside a source");
     expect(desc).toContain("not Slack messages or pages that mention");
     expect(desc).toMatch(/search[^.]*number or URL[^.]*Slack/);
+    // A Slack-scoped search finds discussion, not a Confluence or Drive page.
+    expect(desc).toContain("for pages, search without `apps`");
   });
 
   // The server instructions go to the host on every initialize, alongside the
@@ -281,18 +283,14 @@ describe("descriptions say what the tools actually return", () => {
     expect(text).not.toContain("one whole record");
   });
 
+  // The Slack, `Related` and long-record caveats live in the tool text (tested above): the instructions have no
+  // room for them once /mcp appends its sections (the budget below).
   test("the instructions carry the same caveats as the tool text", () => {
     const text = PIPESHUB_INSTRUCTIONS.replace(/\s+/g, " ");
-    expect(text).toContain("treat it as a lead");
+    expect(text).toContain("as a lead");
     expect(text).toContain("in the cited record");
     expect(text).toContain("not in what it read");
-    expect(text).toContain("Reply Count: N");
-    expect(text).toContain("tool-output limit");
     expect(text).toContain("one entry per record with up to 3 passages");
-    expect(text).toContain("`Related` omits Slack messages");
-    // A Slack-scoped search finds discussion, not a Confluence or Drive page.
-    expect(text).toContain("To find Slack discussion of a PR or ticket");
-    expect(text).toContain("without `apps`, across every source");
   });
 
   // Most real wrong claims in an evaluation on public Apache data came from
@@ -302,19 +300,20 @@ describe("descriptions say what the tools actually return", () => {
     const text = PIPESHUB_INSTRUCTIONS.replace(/\s+/g, " ");
     expect(text).toContain("## Say only what you read");
     expect(text).toContain("\"not found in what I searched\"");
+    // A complete thread read says "the whole thread (N records)", so the rule names both.
     expect(text).toContain("its `Read:` line says the whole record or thread was shown");
     // A thread read can say "the whole thread" and still report records it
     // could not load, or a channel note that more threads were not read.
-    expect(text).toContain(
-      "and the result reports no gap: no `Lost:` block, unread replies, records not loaded or threads not read",
-    );
+    expect(text).toContain("no gap (`Lost:`, unread replies or threads) is reported");
     expect(text).toContain("An extract is not a whole read");
-    expect(text).toContain("Navigate shows which records exist, not what they say");
+    expect(text).toContain("navigate shows which records exist, not what they say");
+    // Lookup resolves only these (the tool's `mode` text, connectorLookupRecordByIdentifier): a title goes to search.
+    expect(text).toContain('An issue key, link or ID starts with `mode:"lookup"`');
     expect(text).toContain("A read ending in `Next:` is unfinished");
     expect(text).toContain("Never finish a passage cut off");
-    expect(text).toContain("by the date its own text gives, not by when a record was last changed");
-    expect(text).toContain("Take a vote's outcome from its result");
-    expect(text).toContain("are written by PipesHub's model");
+    expect(text).toContain("by the date in its own text, not a record's last change");
+    expect(text).toContain("A vote's outcome is its result");
+    expect(text).toContain("`Summary` and `Topics` lines (model-written)");
     expect(pipeshubInstructions({ chat: false })).toContain("## Say only what you read");
   });
 
@@ -411,10 +410,15 @@ describe("description budget", () => {
   // without the connector scopes is not shown it.
   const TOTAL_MAX = 15050;
   // Claude Code keeps only the first 4,096 characters of a server's
-  // instructions, and PipesHub's /mcp may append its code-tool section, so
-  // the full text (chat and the citations step included) stays under 3,500.
-  // Cut from 7,751 on 2026-11-03, keeping every rule that changes behaviour.
-  const INSTRUCTIONS_MAX = 3500;
+  // instructions. PipesHub's /mcp appends its code section and its entity
+  // section to this text; pipeshub-ai holds the two together to APPENDED_MAX
+  // (backend/nodejs/apps/tests/modules/mcp/instructions-budget.test.ts). What
+  // is served must leave 300 characters spare, so a client's own preamble or
+  // a later line does not push the end out. Cut from 3,747 on 2026-12-22.
+  const CLIENT_CUT = 4096;
+  const HEADROOM = 300;
+  const APPENDED_MAX = 1225;
+  const INSTRUCTIONS_MAX = CLIENT_CUT - HEADROOM - APPENDED_MAX;
 
   test.each([...byName.entries()])("%s stays under the per-tool ceiling", (name, desc) => {
     expect({ name, chars: desc.length <= PER_TOOL_MAX })
@@ -426,10 +430,37 @@ describe("description budget", () => {
     expect(total).toBeLessThanOrEqual(TOTAL_MAX);
   });
 
-  test("the instructions block holds, and opens with what PipesHub is for", () => {
-    for (const chat of [true, false]) {
-      expect(pipeshubInstructions({ chat }).length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
-    }
+  // Every text the server can send: with and without chat, with chat that can
+  // and cannot act, with and without the citations step (server.ts drops it
+  // for a client without MCP Apps).
+  const variants = [true, false].flatMap((chat) => [true, false].flatMap((actions) => {
+    const full = pipeshubInstructions({ chat, actions });
+    return [[`chat ${chat}, actions ${actions}`, full], [`chat ${chat}, actions ${actions}, no card`, full.replace(SHOW_CITATIONS_STEP, "")]];
+  }));
+
+  test.each(variants)("the instructions fit beside the appended sections (%s)", (_name, text) => {
+    expect(text.length).toBeLessThanOrEqual(INSTRUCTIONS_MAX);
+  });
+
+  test("the instructions open with what PipesHub is for", () => {
     expect(PIPESHUB_INSTRUCTIONS).toMatch(/^PipesHub searches the user's company/);
+  });
+});
+
+describe("the instructions keep every value when sources disagree", () => {
+  // The host writes the answer from its own search and read, so no PipesHub
+  // prompt reaches it: the server instructions are the only place to say it.
+  test.each([true, false])("chat %p: say they disagree and cite each; name the latest version and why", (chat) => {
+    const text = pipeshubInstructions({ chat }).replace(/\s+/g, " ");
+    expect(text).toContain("Sources giving different values for the same item: say they disagree and cite each");
+    expect(text).toContain("Several versions of a document: say which is latest or final and why");
+    expect(text).toContain("citing both, or that nothing shows it");
+  });
+
+  // A client that cuts the text keeps its start: both rules sit in the first 1,000 characters.
+  test.each([true, false])("chat %p: the two rules come first", (chat) => {
+    const text = pipeshubInstructions({ chat });
+    expect(text.indexOf("say they disagree")).toBeLessThan(1000);
+    expect(text.indexOf("nothing shows it")).toBeLessThan(1000);
   });
 });

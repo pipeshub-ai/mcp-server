@@ -93,8 +93,8 @@ describe("a server without chat", () => {
     // The caveats that do not depend on chat are still there.
     const flat = instructions.replace(/\s+/g, " ");
     expect(flat).toContain("## Default: search, then read");
-    expect(flat).toContain("Reply Count: N");
-    expect(flat).toContain("do NOT count search hits: navigate the record group");
+    expect(flat).toContain("## Say only what you read");
+    expect(flat).toContain("do NOT count search hits.");
 
     // No mounted tool's description or argument text names one either, or
     // points at a chat citation.
